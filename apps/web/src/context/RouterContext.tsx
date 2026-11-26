@@ -81,8 +81,10 @@ function parseHash(hash: string): AppRoute {
   if (!clean || clean === 'dashboard') return { type: 'tab', tab: 'dashboard' };
   if (
     clean === 'landing' ||
+    clean === 'how-it-works' ||
     clean === 'features' ||
     clean === 'reports' ||
+    clean === 'security' ||
     clean === 'pricing' ||
     clean === 'register' ||
     clean === 'faq'

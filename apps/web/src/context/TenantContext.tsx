@@ -437,6 +437,8 @@ export interface ProvisionChurchInput {
   reportHeaderText?: string;
   adminEmail?: string;
   adminPassword?: string;
+  confirmPassword?: string;
+  requireStrongPassword?: boolean;
 }
 
 export interface RecordLicenseRenewalInput {
@@ -827,6 +829,15 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (input: ProvisionChurchInput): ChurchTenant => {
       if (input.parentChurchId && !currentUser.isSuperAdmin) {
         throw new Error('Super Admin authorization required to attach a branch church to a parent HQ.');
+      }
+      if (input.requireStrongPassword) {
+        const pwd = input.adminPassword ?? '';
+        if (pwd.length < 12) {
+          throw new Error('Administrator password must be at least 12 characters long.');
+        }
+        if (pwd !== (input.confirmPassword ?? '')) {
+          throw new Error('Administrator password confirmation does not match.');
+        }
       }
       const nowIso = new Date().toISOString();
       const expiresAt = calculateLicenseRenewalExpiry(nowIso, 12, nowIso);

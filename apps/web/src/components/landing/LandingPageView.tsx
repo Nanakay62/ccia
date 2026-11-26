@@ -3,110 +3,175 @@ import {
   Landmark,
   WifiOff,
   ShieldCheck,
-  Layers,
-  CheckCircle2,
-  ArrowRight,
-  Building2,
-  Smartphone,
-  Sparkles,
-  X,
-  ChevronDown,
+  Users,
   ClipboardCheck,
-  FileDown,
-  MessageCircle,
+  Check,
+  ArrowRight,
+  ChevronDown,
+  Menu,
+  X,
   Mail,
+  MessageCircle,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext.js';
 import { slugifyChurchName, type OnboardingPresetType, type SubscriptionTier } from '@church/domain';
 import { FloatingLedgerBackground } from './FloatingLedgerBackground.js';
-import { LANDING_PLACEHOLDERS } from './floatingLedgerConfig.js';
-import {
-  PhoneCountingMockup,
-  ReportThumbnail,
-  TrialBalanceDrawPill,
-  useOnceCountUp,
-} from './LandingVisuals.js';
+import { PhoneCountingMockup } from './LandingVisuals.js';
+import { LANDING_SITE_CONFIG } from '../../config/landingConfig.js';
+import { getSupabaseClient } from '@church/db';
 
 interface LandingPageViewProps {
   onNavigateLogin: (slug?: string) => void;
-  onNavigateApp: () => void;
-  onNavigateSuperAdmin: () => void;
+  onNavigateApp?: () => void;
 }
+
+type ReportTabKey = 'counting' | 'voucher' | 'cashbook';
+
+const REPORT_TABS: readonly {
+  readonly key: ReportTabKey;
+  readonly label: string;
+  readonly title: string;
+  readonly description: string;
+  readonly imageSrc: string;
+  readonly imageAlt: string;
+}[] = [
+  {
+    key: 'counting',
+    label: 'Counting sheet',
+    title: 'Sunday counting sheet',
+    description:
+      'Record Ghana Cedi notes and coins from GHS 200 down to 10 pesewas alongside Mobile Money and cheques, signed by two counters before posting.',
+    imageSrc: '/images/landing/report-counting-sheet.webp',
+    imageAlt:
+      'Sample Sunday counting sheet for Demo Assembly showing cash denominations, Mobile Money, cheques, and two-counter sign-off',
+  },
+  {
+    key: 'voucher',
+    label: 'Payment voucher',
+    title: 'Approved payment voucher',
+    description:
+      'Track every church disbursement from request to payment with clear separation between who requests, who prepares, and who approves.',
+    imageSrc: '/images/landing/report-payment-voucher.webp',
+    imageAlt:
+      'Sample approved payment voucher for Demo Assembly showing payee details, expenditure breakdown, and three-step approval trail',
+  },
+  {
+    key: 'cashbook',
+    label: 'Cashbook summary',
+    title: 'Monthly cashbook and fund summary',
+    description:
+      'Review cash on hand, bank balances, and Mobile Money alongside restricted and unrestricted fund totals, ready for PDF or Excel export.',
+    imageSrc: '/images/landing/report-cashbook-summary.webp',
+    imageAlt:
+      'Sample monthly cashbook and fund summary for Demo Assembly showing cash, bank, Mobile Money, and restricted fund balances',
+  },
+];
 
 const FAQ_ITEMS = [
   {
     id: 'faq-offline',
     question: 'Does it work without internet?',
     answer:
-      'Yes. EcclesiaBooks GH is an offline-first Progressive Web App using tenant-namespaced IndexedDB storage. Counting teams and treasurers can record Sunday offerings, cash denominations, and drafts during dumsor or network drops, and entries sync automatically once internet returns.',
+      'Yes. Your counting team and treasurer can record Sunday offerings, cash denominations, and draft entries on a phone even during power outages or poor network coverage. Saved work syncs automatically when your connection returns.',
   },
   {
     id: 'faq-security',
     question: 'Is our data safe and separated from other churches?',
     answer:
-      'Yes. Every church assembly is isolated across three layers: verified church_id session claims, PostgreSQL Row-Level Security (RLS) policies at the database level, and separate local IndexedDB namespaces per church with local queue purge on explicit logout.',
+      'Yes. Each church has its own separate workspace and database access rules so officers only see records for their assigned church. Local data saved on a shared device is cleared when you sign out.',
   },
   {
     id: 'faq-payments',
-    question: 'Can we use MoMo and bank/cheque payments?',
+    question: 'Can we record MoMo, bank transfers, and cheques?',
     answer:
-      'Yes. Both Sunday counting sheets and direct entries support separate payment channels for Physical Cash, Mobile Money (MTN MoMo, Telecel Cash, AT Money), Bank Transfers, and Cheques—keeping cash counts distinct from electronic deposits.',
+      'Yes. Sunday counting sheets and direct receipts keep physical cash, Mobile Money (MTN MoMo, Telecel Cash, AT Money), bank transfers, and cheques separate so every channel reconciles cleanly.',
   },
   {
     id: 'faq-exports',
-    question: 'Can we export reports to PDF/Excel?',
+    question: 'Can we export reports to PDF and Excel?',
     answer:
-      'Yes. Counting sheets, approved payment vouchers, member giving statements, and cashbook summaries can be printed/exported with your church letterhead, and offering/ledger registers export to CSV and Excel.',
+      'Yes. Counting sheets, approved payment vouchers, member giving statements, trial balances, and cashbook summaries print cleanly with your church letterhead and export to PDF, formatted Excel (.xlsx), and CSV.',
   },
   {
     id: 'faq-branches',
-    question: 'Can denominations see all branches?',
+    question: 'Can denominations oversee multiple branches?',
     answer:
-      'Yes. Multi-branch denominations link branch assemblies to a Headquarters record. Regional overseers and external auditors can access assigned branches under one login, and offering categories support optional HQ remittance percentages.',
+      'Yes. Multi-branch churches can link branch assemblies under one denomination structure. Authorised overseers and auditors can review assigned branches, and offering streams support optional remittance percentages.',
   },
   {
     id: 'faq-android',
     question: 'Does it work on basic Android phones?',
     answer:
-      'Yes. It runs directly in standard mobile browsers (Chrome/Edge) with zero app-store installation required, and can be added to the phone home screen with your own church name and logo.',
+      'Yes. It opens directly in Chrome or Edge on standard Android phones with no app-store download needed, and you can pin it to your home screen with your church name and icon.',
   },
 ] as const;
 
-function useRevealSection() {
-  const ref = useRef<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(false);
+const HOW_IT_WORKS_STEPS = [
+  {
+    number: '1',
+    title: 'Register your church',
+    description:
+      'Set up your church details, choose your offering streams, and get your church’s own web address in minutes.',
+  },
+  {
+    number: '2',
+    title: 'Count on Sunday',
+    description:
+      'Two counters enter cash notes, coins, Mobile Money, and cheques on a phone — even offline during power cuts.',
+  },
+  {
+    number: '3',
+    title: 'Approve and report',
+    description:
+      'Treasurers and pastors approve payment vouchers and share PDF or Excel fund reports with the finance committee.',
+  },
+] as const;
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return;
-    }
+const SECURITY_ITEMS = [
+  {
+    icon: WifiOff,
+    title: 'Offline working',
+    description:
+      'Counting sheets and receipts save on the device when internet drops and queue automatically for sync when you reconnect.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Separation between churches',
+    description:
+      'Database access policies restrict every query to your church account, and local device storage is isolated per church.',
+  },
+  {
+    icon: Users,
+    title: 'Defined officer roles',
+    description:
+      'Separate permissions for Counting Team, Finance Secretary, Treasurer, Pastor or Elder, Department Head, and Auditor.',
+  },
+  {
+    icon: ClipboardCheck,
+    title: 'Approval trail',
+    description:
+      'Counting sheets require two distinct counters, and payment vouchers record who requested, prepared, and approved each step.',
+  },
+] as const;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.08 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  return { ref, visible };
+interface FieldErrors {
+  churchName?: string;
+  adminEmail?: string;
+  adminPassword?: string;
+  confirmPassword?: string;
+  general?: string;
 }
 
-export const LandingPageView: React.FC<LandingPageViewProps> = ({
-  onNavigateLogin,
-  onNavigateApp,
-  onNavigateSuperAdmin,
-}) => {
-  const { churches, provisionChurch, setPreviewSlug } = useTenant();
+export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogin }) => {
+  const { provisionChurch, setPreviewSlug } = useTenant();
   const heroRef = useRef<HTMLElement | null>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeReportTab, setActiveReportTab] = useState<ReportTabKey>('counting');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0].id);
+
+  // Registration form state
   const [churchName, setChurchName] = useState('');
   const [shortName, setShortName] = useState('');
   const [slug, setSlug] = useState('');
@@ -116,27 +181,30 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [tier, setTier] = useState<SubscriptionTier>('single_assembly');
   const [preset, setPreset] = useState<OnboardingPresetType>('CHARISMATIC');
-  const [primaryColor, setPrimaryColor] = useState('#1E3A8A');
+  const [primaryColor, setPrimaryColor] = useState('#101C4D');
   const [createdSlug, setCreatedSlug] = useState<string | null>(null);
   const [createdEmail, setCreatedEmail] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [samplePreview, setSamplePreview] = useState<'counting' | 'voucher' | 'cashbook' | null>(
-    null
-  );
-  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0].id);
 
-  const featuresReveal = useRevealSection();
-  const reportsReveal = useRevealSection();
-  const pricingReveal = useRevealSection();
-  const registerReveal = useRevealSection();
-  const faqReveal = useRevealSection();
-
-  const animatedControlsCount = useOnceCountUp(3, 850);
+  // Close mobile menu on Escape
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        mobileMenuBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const handleChurchNameChange = (value: string) => {
     setChurchName(value);
-    setFormError(null);
+    if (fieldErrors.churchName || fieldErrors.general) {
+      setFieldErrors((prev) => ({ ...prev, churchName: undefined, general: undefined }));
+    }
     if (!slugManuallyEdited) {
       setSlug(slugifyChurchName(value));
     }
@@ -147,43 +215,94 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     setSlug(slugifyChurchName(value));
   };
 
-  // Preserve exact provisioning logic while polishing validation and UI feedback
-  const handleRegister = (e: React.FormEvent) => {
+  const scrollToSection = (
+    e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>,
+    sectionId: string
+  ) => {
     e.preventDefault();
-    setFormError(null);
-    if (!churchName.trim()) {
-      setFormError('Please enter your church full name.');
-      return;
+    setMobileMenuOpen(false);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    if (adminEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail.trim())) {
-      setFormError('Please enter a valid admin or treasurer email address.');
-      return;
+  };
+
+  const handleSelectPlan = (selectedTier: SubscriptionTier) => {
+    setTier(selectedTier);
+    const el = document.getElementById('register');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    if (adminPassword || confirmPassword) {
-      if (adminPassword.trim().length < 4) {
-        setFormError('Password must be at least 4 characters long.');
-        return;
-      }
-      if (adminPassword.trim() !== confirmPassword.trim()) {
-        setFormError('Passwords do not match. Please confirm your password.');
-        return;
-      }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errors: FieldErrors = {};
+
+    const cleanName = churchName.trim();
+    const cleanEmail = adminEmail.trim();
+    const cleanSlug = slug.trim() || slugifyChurchName(shortName || cleanName);
+
+    if (cleanName.length < 2) {
+      errors.churchName = 'Enter your church full name.';
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.adminEmail = 'Enter a valid administrator email address.';
+    }
+    if (adminPassword.length < 12) {
+      errors.adminPassword = 'Password must be at least 12 characters long.';
+    }
+    if (!confirmPassword || adminPassword !== confirmPassword) {
+      errors.confirmPassword = 'Passwords do not match. Re-enter the same password.';
     }
 
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      return;
+    }
+
+    setFieldErrors({});
     setIsSubmitting(true);
     try {
+      // Server-side validation RPC when Supabase is configured and reachable
+      const supabaseClient = getSupabaseClient();
+      if (supabaseClient) {
+        try {
+          const { error: rpcError } = await supabaseClient.rpc('validate_church_registration_payload', {
+            p_church_name: cleanName,
+            p_slug: cleanSlug,
+            p_admin_email: cleanEmail,
+            p_admin_password: adminPassword,
+            p_confirm_password: confirmPassword,
+          });
+          if (
+            rpcError &&
+            !rpcError.message.includes('Could not find the function') &&
+            !/fetch|network|failed to fetch/i.test(rpcError.message)
+          ) {
+            setFieldErrors({ general: rpcError.message });
+            return;
+          }
+        } catch {
+          // Offline / unreachable cloud fallback: client + TenantContext 12-char validation still enforced
+        }
+      }
+
       const created = provisionChurch({
-        name: churchName.trim(),
-        shortName: (shortName || churchName).trim(),
-        slug: slug.trim() || slugifyChurchName(shortName || churchName),
+        name: cleanName,
+        shortName: (shortName || cleanName).trim(),
+        slug: cleanSlug,
         subscriptionTier: tier,
         preset,
         primaryColor,
-        adminEmail: adminEmail.trim() || undefined,
-        adminPassword: adminPassword.trim() || undefined,
+        adminEmail: cleanEmail,
+        adminPassword,
+        confirmPassword,
+        requireStrongPassword: true,
       });
+
       setCreatedSlug(created.slug);
-      setCreatedEmail(created.email || null);
+      setCreatedEmail(created.email || cleanEmail);
       setChurchName('');
       setShortName('');
       setSlug('');
@@ -191,462 +310,645 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       setAdminEmail('');
       setAdminPassword('');
       setConfirmPassword('');
+    } catch (err) {
+      setFieldErrors({
+        general: err instanceof Error ? err.message : 'Unable to create church workspace right now.',
+      });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const liveSlugPreview = slug.trim() || slugifyChurchName(shortName || churchName) || 'your-church';
+  const liveSlugPreview =
+    slug.trim() || slugifyChurchName(shortName || churchName) || 'your-church';
 
-  const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
-    e.preventDefault();
-    const el = document.getElementById(sectionId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const activeReport =
+    REPORT_TABS.find((tab) => tab.key === activeReportTab) ?? REPORT_TABS[0]!;
+
+  const handleReportTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = REPORT_TABS[(idx + 1) % REPORT_TABS.length]!;
+      setActiveReportTab(next.key);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = REPORT_TABS[(idx - 1 + REPORT_TABS.length) % REPORT_TABS.length]!;
+      setActiveReportTab(prev.key);
     }
   };
 
-  return (
-    <div className="min-h-screen overflow-x-hidden bg-[var(--surface-ground)] text-[var(--text-primary)]">
-      {/* Top Navbar */}
-      <header className="border-b border-[var(--surface-border)] bg-[var(--surface-panel)]/95 backdrop-blur-sm sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#1E3A8A] text-white flex items-center justify-center shadow-sm shrink-0">
-              <Landmark className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <span className="font-serif font-bold text-lg tracking-tight block leading-tight truncate">
-                EcclesiaBooks GH
-              </span>
-              <span className="block text-[11px] text-[var(--text-muted)] truncate">
-                Church Financial Administration SaaS
-              </span>
-            </div>
-          </div>
+  const navLinks = [
+    { id: 'how-it-works', label: 'How it works' },
+    { id: 'reports', label: 'Reports' },
+    { id: 'security', label: 'Security' },
+    { id: 'pricing', label: 'Pricing' },
+    { id: 'register', label: 'Register' },
+  ] as const;
 
-          <nav
-            aria-label="Primary sections"
-            className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[var(--text-secondary)]"
+  const hasPolicies = Boolean(
+    LANDING_SITE_CONFIG.privacyPolicyHref || LANDING_SITE_CONFIG.dataProtectionHref
+  );
+
+  return (
+    <div className="landing-page min-h-screen overflow-x-hidden bg-[#FFFFFF] text-[#111827]">
+      {/* Skip to content link for keyboard navigation */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-[4px] focus:bg-[#101C4D] focus:text-white focus:font-ui focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+
+      {/* 1. Sticky Navigation (Glass effect #1) */}
+      <header className="landing-glass-nav sticky top-0 z-40">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2.5 min-h-[44px] min-w-0 focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px]"
           >
-            <a
-              href="#features"
-              onClick={(e) => scrollToSection(e, 'features')}
-              className="hover:text-[var(--text-primary)] focus-visible:underline"
-            >
-              Features
-            </a>
-            <a
-              href="#reports"
-              onClick={(e) => scrollToSection(e, 'reports')}
-              className="hover:text-[var(--text-primary)] focus-visible:underline"
-            >
-              Sample Reports
-            </a>
-            <a
-              href="#pricing"
-              onClick={(e) => scrollToSection(e, 'pricing')}
-              className="hover:text-[var(--text-primary)] focus-visible:underline"
-            >
-              GHS Pricing
-            </a>
-            <a
-              href="#register"
-              onClick={(e) => scrollToSection(e, 'register')}
-              className="hover:text-[var(--text-primary)] focus-visible:underline"
-            >
-              Register Church
-            </a>
+            <span className="w-9 h-9 rounded-[4px] bg-[#101C4D] text-[#F5B62E] flex items-center justify-center shrink-0">
+              <Landmark className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <span className="landing-wordmark font-bold text-[19px] tracking-tight text-[#101C4D] truncate">
+              EcclesiaBooks GH
+            </span>
+          </a>
+
+          {/* Desktop Navigation */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-6 text-[15px] font-semibold text-[#4B5563]"
+          >
+            {navLinks.map((item) => (
+              <a
+                key={item.id}
+                href={`#${item.id}`}
+                onClick={(e) => scrollToSection(e, item.id)}
+                className="min-h-[44px] inline-flex items-center whitespace-nowrap hover:text-[#101C4D] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px] px-1"
+              >
+                {item.label}
+              </a>
+            ))}
           </nav>
 
+          {/* Desktop Login CTA + Mobile/Tablet Menu Button */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onNavigateSuperAdmin}
-              className="px-3 py-1.5 rounded-lg border border-[var(--surface-border)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-            >
-              Super Admin
-            </button>
-            <button
-              type="button"
               onClick={() => onNavigateLogin()}
-              className="px-3.5 py-1.5 rounded-lg bg-[#1E3A8A] text-white text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] text-[15px] font-semibold whitespace-nowrap transition-colors duration-150"
             >
-              <span>Church Login</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Church login</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="landing-mobile-menu"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="lg:hidden inline-flex items-center justify-center w-11 h-11 rounded-[4px] border border-[#DCE3F4] text-[#111827] hover:bg-[#F4F7FF] transition-colors duration-150"
+            >
+              {mobileMenuOpen ? (
+                <X className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <Menu className="w-5 h-5" aria-hidden="true" />
+              )}
             </button>
           </div>
         </div>
+
+        {/* Accessible Mobile & Tablet Menu */}
+        {mobileMenuOpen && (
+          <nav
+            id="landing-mobile-menu"
+            aria-label="Mobile navigation"
+            className="lg:hidden border-t border-[#DCE3F4] bg-[#FFFFFF] px-4 py-4 space-y-1 shadow-md"
+          >
+            {navLinks.map((item) => (
+              <a
+                key={item.id}
+                href={`#${item.id}`}
+                onClick={(e) => scrollToSection(e, item.id)}
+                className="flex items-center min-h-[44px] px-3 rounded-[4px] text-[16px] font-semibold text-[#111827] hover:bg-[#F4F7FF] transition-colors duration-150"
+              >
+                {item.label}
+              </a>
+            ))}
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigateLogin();
+                }}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] text-[15px] font-semibold transition-colors duration-150"
+              >
+                <span>Church login</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </nav>
+        )}
       </header>
 
-      <main>
-        {/* Hero Section (FloatingLedgerBackground lives ONLY inside this section) */}
-        <section ref={heroRef} className="relative overflow-hidden">
+      <main id="main-content">
+        {/* 2. Hero (Navy) */}
+        <section
+          id="top"
+          ref={heroRef}
+          className="relative overflow-hidden bg-[#101C4D] text-[#FFFFFF]"
+        >
           <FloatingLedgerBackground heroRef={heroRef} />
 
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-6 space-y-5 animate-hero-enter">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-[#1E3A8A] dark:text-blue-300">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Built for Ghanaian Assemblies &amp; Multi-Branch Denominations</span>
-              </div>
-
-              <h1 className="font-serif text-3xl sm:text-5xl font-bold tracking-tight leading-[1.14] text-[var(--text-primary)]">
-                Church accounting that never stops, even when the power goes.
+          <div className="relative z-10 max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+            <div className="lg:col-span-7 space-y-6">
+              <h1 className="text-[32px] sm:text-[40px] lg:text-[48px] font-semibold tracking-tight leading-[1.15] text-[#FFFFFF]">
+                Church accounting that never stops,{' '}
+                <span className="text-[#F5B62E]">even when the power goes.</span>
               </h1>
 
-              <p className="text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
-                Replace fragile spreadsheets and flash drives. Your Counting Team records Sunday offerings and Ghana Cedi denominations on phones offline, while Treasurers and Pastors approve vouchers and review fund statements from anywhere.
+              <p className="text-[16px] sm:text-[18px] text-[#C9D4F5] leading-[1.55] max-w-[580px]">
+                Count Sunday offerings on your phone, even offline. Approve payments and review fund
+                reports from anywhere.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-4 pt-2">
                 <a
                   href="#register"
                   onClick={(e) => scrollToSection(e, 'register')}
-                  className="px-5 py-3 rounded-xl bg-[#1E3A8A] text-white font-semibold text-sm hover:opacity-95 flex items-center gap-2 shadow-sm"
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-[4px] bg-[#F5B62E] hover:bg-[#E5A61E] text-[#101C4D] font-ui text-[16px] font-semibold transition-colors duration-150"
                 >
-                  <span>Register Your Church</span>
+                  <span>Register your church</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </a>
-                <button
-                  type="button"
-                  onClick={onNavigateApp}
-                  className="px-4 py-3 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-panel)]/90 font-semibold text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
-                >
-                  Open Live Workspace
-                </button>
               </div>
 
-              {/* Branded Tenant Quick Links */}
-              <div className="pt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <span>Try white-label church portals:</span>
-                {churches.slice(0, 3).map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setPreviewSlug(c.slug);
-                      onNavigateLogin(c.slug);
-                    }}
-                    className="px-2.5 py-1 rounded-full border border-[var(--surface-border)] bg-[var(--surface-panel)] hover:border-[#1E3A8A] text-[var(--text-primary)] font-medium"
+              <p className="text-[14px] text-[#C9D4F5] pt-1">
+                Cash, MoMo and cheques · PDF and Excel reports
+              </p>
+            </div>
+
+            <div className="lg:col-span-5 flex justify-center lg:justify-end">
+              <PhoneCountingMockup />
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Pilot churches (Rendered ONLY when approved quotes exist in config) */}
+        {LANDING_SITE_CONFIG.pilotChurchQuotes.length > 0 && (
+          <section aria-label="Pilot churches" className="bg-[#FFFFFF] border-b border-[#DCE3F4]">
+            <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-8">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold text-[#111827] tracking-tight">
+                Trusted by pilot churches in Ghana
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {LANDING_SITE_CONFIG.pilotChurchQuotes.map((item) => (
+                  <blockquote
+                    key={item.id}
+                    className="p-6 rounded-[8px] border border-[#DCE3F4] bg-[#FFFFFF] space-y-4"
                   >
-                    /c/{c.slug}
-                  </button>
+                    <p className="text-[16px] sm:text-[17px] text-[#111827] leading-[1.55]">
+                      “{item.quote}”
+                    </p>
+                    <footer className="flex items-center gap-3 pt-2 border-t border-[#DCE3F4]">
+                      {item.logoUrl && (
+                        <img
+                          src={item.logoUrl}
+                          alt={`${item.churchName} logo`}
+                          loading="lazy"
+                          className="w-10 h-10 rounded-[4px] object-contain"
+                        />
+                      )}
+                      <div>
+                        <p className="font-ui text-[15px] font-semibold text-[#111827]">
+                          {item.speakerName}
+                        </p>
+                        <p className="text-[14px] text-[#4B5563]">
+                          {item.speakerRole}, {item.churchName} · {item.location}
+                        </p>
+                      </div>
+                    </footer>
+                  </blockquote>
                 ))}
               </div>
             </div>
+          </section>
+        )}
 
-            {/* Right Column: Finance Committee Card + Phone Counting Mockup */}
-            <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center animate-hero-enter">
-              <div className="sm:col-span-7 bg-[var(--surface-panel)] border border-[var(--surface-border)] rounded-2xl p-5 shadow-md space-y-3.5">
-                <div className="flex items-center justify-between border-b border-[var(--surface-border)] pb-3">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
-                      {animatedControlsCount}-Layer Isolation &amp; Controls
-                    </p>
-                    <h2 className="font-serif text-lg font-bold mt-0.5">Finance Committee Ready</h2>
-                  </div>
-                  <ShieldCheck className="w-7 h-7 text-emerald-600 animate-stroke-draw shrink-0" aria-hidden="true" />
-                </div>
-
-                <ul className="space-y-2.5 text-[13px]">
-                  <li className="flex items-start gap-2.5">
-                    <WifiOff className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      <strong>Dumsor-Resilient Offline PWA:</strong> Tenant-namespaced IndexedDB keeps Sunday counting sheets running offline and syncs automatically.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Layers className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      <strong>Custom Offering Streams:</strong> Standard, Charismatic, or Custom categories with Restricted Fund protection and HQ remittance quotas.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Smartphone className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      <strong>White-Label Phone Install:</strong> Each assembly gets its own /c/[slug] portal, church logo, colors, and home-screen PWA icon.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Building2 className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      <strong>Multi-Officer Dual Custody:</strong> Counters record cash + MoMo on mobile; Treasurers and Pastors approve payment vouchers on laptop.
-                    </span>
-                  </li>
-                </ul>
-
-                <div className="pt-2 border-t border-[var(--surface-border-subtle)] flex items-center justify-between gap-2">
-                  <TrialBalanceDrawPill />
-                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                    GHS &amp; USD ready
-                  </span>
-                </div>
-              </div>
-
-              <div className="sm:col-span-5">
-                <PhoneCountingMockup />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Trust Strip directly below hero */}
-        <section className="border-y border-[var(--surface-border)] bg-[var(--surface-panel)]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-            <p className="text-xs sm:text-[13px] font-medium text-[var(--text-primary)]">
-              Built for Ghanaian assemblies · GHS-native · Works offline · Audit-ready reports.
-            </p>
-            {/* TODO: Replace with verified pilot church logos or finance committee testimonial */}
-            <span className="inline-flex items-center px-3 py-1 rounded-full border border-dashed border-[var(--surface-border)] bg-[var(--surface-ground)] text-[11px] text-[var(--text-muted)]">
-              Pilot churches &amp; board endorsements — TODO: add approved church logos/quotes
-            </span>
-          </div>
-        </section>
-
-        {/* How It Works (3 Steps) & Features */}
-        <section
-          id="features"
-          ref={featuresReveal.ref}
-          className={`max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-8 reveal-section ${
-            featuresReveal.visible ? 'reveal-visible' : ''
-          }`}
-        >
-          <div className="max-w-2xl">
-            <h2 className="font-serif text-2xl sm:text-3xl font-bold">
-              How EcclesiaBooks GH works on Sunday and Monday
-            </h2>
-            <p className="text-sm text-[var(--text-secondary)] mt-1">
-              Designed around real Ghanaian counting-room and church-office workflows with zero software installation.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {[
-              {
-                step: '01',
-                icon: Building2,
-                title: 'Register your church & pick an offering preset',
-                desc: 'Create your branded /c/slug portal in minutes. Start with Standard, Charismatic, or Custom offering categories and set Restricted Funds or HQ quotas.',
-              },
-              {
-                step: '02',
-                icon: WifiOff,
-                title: 'Count on Sunday, even offline',
-                desc: 'Counting teams tally GHS 200–10p notes, coins, and MoMo/cheque totals on phones or tablets—safely stored in IndexedDB during power or network drops.',
-              },
-              {
-                step: '03',
-                icon: ClipboardCheck,
-                title: 'Approve vouchers & download reports',
-                desc: 'Treasurers and Pastors review pending vouchers from a laptop, post balanced cashbook entries, and download branded PDF/Excel statements for the Board.',
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.step}
-                  className="p-5 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-panel)] space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#1E3A8A] dark:text-blue-300 flex items-center justify-center">
-                      <Icon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <span className="text-xs font-bold tabular-nums text-[var(--text-muted)]">
-                      Step {item.step}
-                    </span>
-                  </div>
-                  <h3 className="font-serif font-semibold text-base">{item.title}</h3>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{item.desc}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Sample Reports Section */}
-        <section
-          id="reports"
-          ref={reportsReveal.ref}
-          className={`bg-[var(--surface-panel)] border-y border-[var(--surface-border)] py-14 reveal-section ${
-            reportsReveal.visible ? 'reveal-visible' : ''
-          }`}
-        >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
-            <div className="max-w-2xl">
-              <h2 className="font-serif text-2xl font-bold">Sample Church Board &amp; Audit Reports</h2>
-              <p className="text-sm text-[var(--text-secondary)] mt-1">
-                Every printable counting sheet, payment voucher, and monthly cashbook statement automatically carries your church&apos;s own logo, name, and address letterhead.
+        {/* 4. How it works (Tint, no cards, large numbers 1-2-3 joined by a line) */}
+        <section id="how-it-works" className="bg-[#F4F7FF] py-16 sm:py-24">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="max-w-[640px] space-y-3">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
+                How it works
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#4B5563] leading-[1.55]">
+                Built around the real rhythm of Sunday counting and Monday finance committee review.
               </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {[
-                {
-                  key: 'counting' as const,
-                  title: 'Sunday Counting Sheet PDF',
-                  desc: 'Dynamic offering rows, GHS 200–10p denomination breakdown, MoMo & cheque totals, and dual-counter timestamps.',
-                },
-                {
-                  key: 'voucher' as const,
-                  title: 'Approved Payment Voucher',
-                  desc: 'Draft → Pending Approval → Approved audit trail, receipt attachment preview, WHT calculation, and signatory blocks.',
-                },
-                {
-                  key: 'cashbook' as const,
-                  title: 'Monthly Cashbook & Fund Summary',
-                  desc: 'Real-time split between Unrestricted General Funds and Restricted Building/Missions Funds by payment channel.',
-                },
-              ].map((item) => (
-                <div
-                  key={item.key}
-                  className="p-5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-ground)] flex flex-col justify-between space-y-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                >
-                  <div className="space-y-3">
-                    <ReportThumbnail kind={item.key} />
-                    <h3 className="font-semibold text-base">{item.title}</h3>
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{item.desc}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSamplePreview(item.key)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A8A] dark:text-blue-400 hover:underline text-left"
+
+            <div className="relative">
+              {/* Desktop horizontal connector line */}
+              <div
+                aria-hidden="true"
+                className="hidden md:block absolute top-7 left-7 right-7 h-[2px] bg-[#C9D4F5]"
+              />
+              {/* Mobile vertical connector line */}
+              <div
+                aria-hidden="true"
+                className="md:hidden absolute top-7 bottom-7 left-7 w-[2px] bg-[#C9D4F5]"
+              />
+
+              <ol className="grid grid-cols-1 md:grid-cols-3 gap-10 md:gap-12 relative z-10">
+                {HOW_IT_WORKS_STEPS.map((step) => (
+                  <li
+                    key={step.number}
+                    className="flex md:flex-col items-start gap-5 md:gap-5"
                   >
-                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Preview sample layout →</span>
-                  </button>
-                </div>
-              ))}
+                    <span className="w-14 h-14 rounded-full bg-[#101C4D] text-[#FFFFFF] font-ui text-[22px] font-semibold inline-flex items-center justify-center shrink-0 tabular-nums ring-4 ring-[#F4F7FF]">
+                      {step.number}
+                    </span>
+                    <div className="space-y-2 pt-1 md:pt-0">
+                      <h3 className="text-[20px] font-semibold text-[#111827] leading-snug">
+                        {step.title}
+                      </h3>
+                      <p className="text-[16px] text-[#4B5563] leading-[1.55]">
+                        {step.description}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
             </div>
           </div>
         </section>
 
-        {/* GHS Pricing Section */}
-        <section
-          id="pricing"
-          ref={pricingReveal.ref}
-          className={`max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-8 reveal-section ${
-            pricingReveal.visible ? 'reveal-visible' : ''
-          }`}
-        >
-          <div className="text-center max-w-2xl mx-auto space-y-2">
-            <h2 className="font-serif text-2xl sm:text-3xl font-bold">
-              Transparent Pricing in Ghana Cedis (GHS)
-            </h2>
-            <p className="text-sm text-[var(--text-secondary)]">
-              Zero installation fees. Instant browser updates. Read-only access to historical records is always preserved.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            <div className="p-6 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-panel)] flex flex-col justify-between space-y-4">
-              <div className="space-y-4">
-                <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Single Assembly
-                  </span>
-                  <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                    <span className="font-serif text-3xl font-bold">GHS 250</span>
-                    <span className="text-xs text-[var(--text-muted)]">/ month</span>
-                  </div>
-                  <p className="text-xs font-medium text-[var(--text-secondary)] tabular-nums mt-0.5">
-                    GHS 3,000 billed annually
-                  </p>
-                </div>
-                <ul className="space-y-2 text-xs text-[var(--text-secondary)]">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Unlimited Sunday Counting Sheets &amp; Officers</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Custom Offering Streams + Cash/MoMo/Bank Splits</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Custom Logo, Branded /c/slug Login &amp; PWA Icon</span>
-                  </li>
-                </ul>
-              </div>
-              <p className="pt-3 border-t border-[var(--surface-border-subtle)] text-[11px] text-[var(--text-muted)]">
-                Trial workspace includes dedicated tenant isolation, preset offering streams, and sample reports.
+        {/* 5. Reports (White — Tabs on desktop, swipeable strip on phones, compressed lazy-loaded real screenshots) */}
+        <section id="reports" className="bg-[#FFFFFF] py-16 sm:py-24">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="max-w-[680px] space-y-3">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
+                Reports ready for your finance committee
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#4B5563] leading-[1.55]">
+                Every report carries your church name and logo. Below are sample views using
+                fictional records for Demo Assembly.
               </p>
             </div>
 
-            <div className="p-6 rounded-2xl border-2 border-[#1E3A8A] bg-[var(--surface-panel)] flex flex-col justify-between space-y-4 shadow-md relative">
-              <div className="space-y-4">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-400">
-                      Multi-Branch Denomination / HQ
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-[10px] font-semibold text-[#1E3A8A] dark:text-blue-300">
-                      For Denominations
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                    <span className="font-serif text-3xl font-bold">GHS 180</span>
-                    <span className="text-xs text-[var(--text-muted)]">/ branch / month</span>
-                  </div>
-                </div>
-                <ul className="space-y-2 text-xs text-[var(--text-secondary)]">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Headquarters + Unlimited Branch Assemblies</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Single Login for Regional Overseers &amp; External Auditors</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                    <span>Automated HQ Remittance % Tracking per Offering Stream</span>
-                  </li>
-                </ul>
+            {/* Desktop Tabbed Preview */}
+            <div className="hidden md:block space-y-6">
+              <div
+                role="tablist"
+                aria-label="Sample church reports"
+                className="flex items-center gap-2 border-b border-[#DCE3F4]"
+              >
+                {REPORT_TABS.map((tab, idx) => {
+                  const selected = tab.key === activeReportTab;
+                  return (
+                    <button
+                      key={tab.key}
+                      id={`report-tab-${tab.key}`}
+                      role="tab"
+                      type="button"
+                      aria-selected={selected}
+                      aria-controls={`report-panel-${tab.key}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setActiveReportTab(tab.key)}
+                      onKeyDown={(e) => handleReportTabKeyDown(e, idx)}
+                      className={`min-h-[44px] px-5 pb-3 pt-2 text-[16px] font-semibold border-b-2 transition-colors duration-150 ${
+                        selected
+                          ? 'border-[#2547D0] text-[#2547D0]'
+                          : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
-              <div className="pt-3 border-t border-[var(--surface-border-subtle)] flex items-center justify-between gap-2 text-xs">
-                <a
-                  href={LANDING_PLACEHOLDERS.whatsappHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A8A] dark:text-blue-400 hover:underline"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Contact us for large denominations</span>
-                </a>
+
+              <div
+                id={`report-panel-${activeReport.key}`}
+                role="tabpanel"
+                aria-labelledby={`report-tab-${activeReport.key}`}
+                className="space-y-4"
+              >
+                <p className="text-[16px] text-[#4B5563] max-w-[760px] leading-[1.55]">
+                  {activeReport.description}
+                </p>
+                <div className="rounded-[8px] border border-[#DCE3F4] bg-[#F4F7FF] p-3 shadow-lg">
+                  <img
+                    src={activeReport.imageSrc}
+                    alt={activeReport.imageAlt}
+                    width={1200}
+                    height={760}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-auto rounded-[6px] block"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile Swipeable Reports Strip (next item partly visible, no auto-play) */}
+            <div className="md:hidden">
+              <div
+                className="landing-reports-strip flex gap-4 overflow-x-auto snap-x snap-mandatory -mx-4 px-4 pb-2"
+                aria-label="Swipe through sample church reports"
+              >
+                {REPORT_TABS.map((tab) => (
+                  <article
+                    key={tab.key}
+                    className="w-[86%] shrink-0 snap-start space-y-3"
+                  >
+                    <div className="rounded-[8px] border border-[#DCE3F4] bg-[#F4F7FF] p-2 shadow-sm">
+                      <img
+                        src={tab.imageSrc}
+                        alt={tab.imageAlt}
+                        width={1200}
+                        height={760}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-auto rounded-[4px] block"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-[18px] font-semibold text-[#111827]">
+                        {tab.title}
+                      </h3>
+                      <p className="text-[15px] text-[#4B5563] leading-[1.55]">
+                        {tab.description}
+                      </p>
+                    </div>
+                  </article>
+                ))}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Self-Service Registration / Onboarding Form */}
-        <section
-          id="register"
-          ref={registerReveal.ref}
-          className={`bg-[var(--surface-panel)] border-y border-[var(--surface-border)] py-14 reveal-section ${
-            registerReveal.visible ? 'reveal-visible' : ''
-          }`}
-        >
-          <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-6">
-            <div className="text-center space-y-1">
-              <h2 className="font-serif text-2xl font-bold">Register Your Church or Request a Demo</h2>
-              <p className="text-sm text-[var(--text-secondary)]">
-                Provision a dedicated tenant workspace immediately with your church&apos;s offering preset and white-label URL.
+        {/* 6. Security (Royal — icons and short text directly on background) */}
+        <section id="security" className="bg-[#2547D0] text-[#FFFFFF] py-16 sm:py-24">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="max-w-[660px] space-y-3">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#FFFFFF]">
+                Built for careful church stewardship
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#E6ECFF] leading-[1.55]">
+                Practical controls that protect your church’s offerings, approvals, and records
+                every week.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10">
+              {SECURITY_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.title} className="space-y-3">
+                    <Icon className="w-7 h-7 text-[#FFFFFF]" aria-hidden="true" />
+                    <h3 className="text-[20px] font-semibold text-[#FFFFFF] leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-[15px] sm:text-[16px] text-[#E6ECFF] leading-[1.55]">
+                      {item.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 7. Pricing (Tint — Single assembly + recommended Navy Multi-branch card) */}
+        <section id="pricing" className="bg-[#F4F7FF] py-16 sm:py-24">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="max-w-[640px] space-y-3">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
+                Simple pricing in Ghana Cedis
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#4B5563] leading-[1.55]">
+                Start with a 30-day free trial. Choose the plan that fits your assembly or
+                denomination.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-[920px]">
+              {/* Single assembly */}
+              <div className="rounded-[8px] border border-[#DCE3F4] bg-[#FFFFFF] p-8 flex flex-col justify-between gap-8 hover:shadow-md transition-shadow duration-200">
+                <div className="space-y-6">
+                  <div className="space-y-2">
+                    <h3 className="text-[20px] font-semibold text-[#111827]">
+                      Single assembly
+                    </h3>
+                    <p className="text-[15px] text-[#4B5563]">
+                      For an independent local church with its own finance committee.
+                    </p>
+                  </div>
+
+                  <div className="tabular-nums space-y-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-ui text-[36px] font-semibold text-[#111827]">
+                        GHS 250
+                      </span>
+                      <span className="text-[15px] text-[#4B5563]">per month</span>
+                    </div>
+                    <p className="text-[14px] text-[#4B5563]">
+                      GHS 3,000 billed annually · 30-day free trial
+                    </p>
+                  </div>
+
+                  <ul className="space-y-3 text-[15px] text-[#111827]">
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#0B6B4A] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Sunday counting sheets, cashbook, tithes, and expense vouchers</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#0B6B4A] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Your church’s own web address, logo, and PDF/Excel reports</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#0B6B4A] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Role-based accounts for counters, treasurer, pastor, and auditor</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlan('single_assembly')}
+                  className="w-full min-h-[48px] px-5 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] text-[15px] font-semibold transition-colors duration-150"
+                >
+                  Start single assembly trial
+                </button>
+              </div>
+
+              {/* Multi-branch (Recommended Navy Card) */}
+              <div className="rounded-[8px] border border-[#101C4D] bg-[#101C4D] text-[#FFFFFF] p-8 flex flex-col justify-between gap-8 hover:shadow-lg transition-shadow duration-200">
+                <div className="space-y-6">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-[20px] font-semibold text-[#FFFFFF]">
+                        Multi-branch
+                      </h3>
+                      <span className="px-2.5 py-1 rounded-[4px] bg-[#F5B62E] text-[#101C4D] font-ui text-[12px] font-semibold">
+                        Recommended for denominations
+                      </span>
+                    </div>
+                    <p className="text-[15px] text-[#C9D4F5]">
+                      For church networks and denominations managing several assemblies.
+                    </p>
+                  </div>
+
+                  <div className="tabular-nums space-y-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-ui text-[36px] font-semibold text-[#FFFFFF]">
+                        GHS 180
+                      </span>
+                      <span className="text-[15px] text-[#C9D4F5]">per branch / month</span>
+                    </div>
+                    <p className="text-[14px] text-[#C9D4F5]">
+                      30-day free trial · Each active branch is billed
+                    </p>
+                  </div>
+
+                  <ul className="space-y-3 text-[15px] text-[#FFFFFF]">
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#F5B62E] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Add as many branches as you need</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#F5B62E] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Headquarters oversight and remittance tracking per offering stream</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check
+                        className="w-5 h-5 text-[#F5B62E] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>Separate books per branch with shared auditor and overseer access</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlan('multi_branch')}
+                  className="w-full min-h-[48px] px-5 rounded-[4px] bg-[#F5B62E] hover:bg-[#E5A61E] text-[#101C4D] text-[15px] font-semibold transition-colors duration-150"
+                >
+                  Start multi-branch trial
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 8. FAQ (White — simple rows with divider lines, keyboard accessible) */}
+        <section id="faq" className="bg-[#FFFFFF] py-16 sm:py-24">
+          <div className="max-w-[820px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="space-y-2">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
+                Frequently asked questions
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#4B5563]">
+                Straightforward answers for church boards, pastors, and finance committees.
+              </p>
+            </div>
+
+            <div className="divide-y divide-[#DCE3F4] border-y border-[#DCE3F4]">
+              {FAQ_ITEMS.map((faq) => {
+                const isOpen = openFaqId === faq.id;
+                const panelId = `${faq.id}-panel`;
+                return (
+                  <div key={faq.id}>
+                    <h3>
+                      <button
+                        type="button"
+                        id={faq.id}
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        onClick={() => setOpenFaqId(isOpen ? null : faq.id)}
+                        className="w-full min-h-[56px] py-4 text-left flex items-center justify-between gap-4 text-[17px] font-semibold text-[#111827] hover:text-[#2547D0] transition-colors duration-150"
+                      >
+                        <span>{faq.question}</span>
+                        <ChevronDown
+                          className={`w-5 h-5 text-[#4B5563] shrink-0 transition-transform duration-200 ${
+                            isOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </h3>
+                    {isOpen && (
+                      <div
+                        id={panelId}
+                        role="region"
+                        aria-labelledby={faq.id}
+                        className="pb-5 pr-8 text-[16px] text-[#4B5563] leading-[1.55]"
+                      >
+                        {faq.answer}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 9. Registration (Tint — one form card, grouped fields, required 12+ char password) */}
+        <section id="register" className="bg-[#F4F7FF] py-16 sm:py-24">
+          <div className="max-w-[720px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="space-y-2">
+              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
+                Register your church
+              </h2>
+              <p className="text-[16px] sm:text-[18px] text-[#4B5563] leading-[1.55]">
+                Create your church’s own workspace and start your 30-day free trial.
               </p>
             </div>
 
             {createdSlug && (
               <div
                 role="status"
-                className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-sm space-y-2"
+                className="p-5 rounded-[8px] bg-[#DDF5EA] border border-[#0B6B4A]/25 text-[#0B6B4A] space-y-3"
               >
-                <div className="font-semibold text-emerald-800 dark:text-emerald-200">
-                  Church workspace provisioned!
+                <div className="flex items-center gap-2 font-ui text-[17px] font-semibold">
+                  <Check className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  <span>Your church workspace is ready</span>
                 </div>
-                <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                  Your branded portal is ready at <code className="font-sans font-bold">/c/{createdSlug}</code>
+                <p className="text-[15px] text-[#111827]">
+                  Your church’s web address is{' '}
+                  <strong className="font-semibold">
+                    {LANDING_SITE_CONFIG.appDomain}/c/{createdSlug}
+                  </strong>
                   {createdEmail ? (
                     <>
-                      {' '}with login email <span className="font-semibold">{createdEmail}</span>
+                      {' '}
+                      with administrator email{' '}
+                      <strong className="font-semibold">{createdEmail}</strong>
                     </>
                   ) : null}
                   .
@@ -657,363 +959,406 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     setPreviewSlug(createdSlug);
                     onNavigateLogin(createdSlug);
                   }}
-                  className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:opacity-90"
+                  className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-[4px] bg-[#0B6B4A] hover:opacity-95 text-[#FFFFFF] text-[15px] font-semibold transition-opacity duration-150"
                 >
-                  Open /c/{createdSlug} Login Portal →
+                  <span>Sign in to your church workspace</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             )}
 
             <form
-              onSubmit={handleRegister}
+              onSubmit={(e) => void handleRegister(e)}
               noValidate
-              className="p-6 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-ground)] grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs"
+              className="rounded-[8px] border border-[#DCE3F4] bg-[#FFFFFF] p-6 sm:p-8 space-y-8"
             >
-              {formError && (
+              {fieldErrors.general && (
                 <div
                   role="alert"
-                  className="sm:col-span-2 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-medium"
+                  className="p-3.5 rounded-[4px] bg-rose-50 border border-rose-300 text-rose-800 text-[15px] font-medium"
                 >
-                  {formError}
+                  {fieldErrors.general}
                 </div>
               )}
 
-              <div>
-                <label htmlFor="reg-church-name" className="block font-semibold mb-1">
-                  Church Full Name *
-                </label>
-                <input
-                  id="reg-church-name"
-                  type="text"
-                  required
-                  value={churchName}
-                  onChange={(e) => handleChurchNameChange(e.target.value)}
-                  placeholder="e.g., Victory Sanctuary Accra"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-              </div>
+              {/* Group 1: Church details */}
+              <fieldset className="space-y-4">
+                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
+                  Church details
+                </legend>
 
-              <div>
-                <label htmlFor="reg-short-name" className="block font-semibold mb-1">
-                  Short Name (Phone Icon)
-                </label>
-                <input
-                  id="reg-short-name"
-                  type="text"
-                  value={shortName}
-                  onChange={(e) => setShortName(e.target.value)}
-                  placeholder="e.g., Victory Accra"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                  <div>
+                    <label
+                      htmlFor="reg-church-name"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Church full name *
+                    </label>
+                    <input
+                      id="reg-church-name"
+                      type="text"
+                      required
+                      value={churchName}
+                      onChange={(e) => handleChurchNameChange(e.target.value)}
+                      placeholder="e.g., Victory Sanctuary Accra"
+                      aria-invalid={Boolean(fieldErrors.churchName)}
+                      aria-describedby={fieldErrors.churchName ? 'err-church-name' : undefined}
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                    {fieldErrors.churchName && (
+                      <p id="err-church-name" className="mt-1 text-[13px] text-rose-700 font-medium">
+                        {fieldErrors.churchName}
+                      </p>
+                    )}
+                  </div>
 
-              <div>
-                <label htmlFor="reg-slug" className="block font-semibold mb-1">
-                  Branded URL Slug (/c/slug)
-                </label>
-                <input
-                  id="reg-slug"
-                  type="text"
-                  value={slug}
-                  onChange={(e) => handleSlugChange(e.target.value)}
-                  placeholder="victory-accra"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] font-sans focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-                <p className="mt-1 text-[11px] text-[var(--text-muted)] truncate">
-                  Preview: <span className="font-semibold text-[var(--text-primary)]">{LANDING_PLACEHOLDERS.appDomain}/c/{liveSlugPreview}</span>
-                </p>
-              </div>
+                  <div>
+                    <label
+                      htmlFor="reg-short-name"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Short name (for phone home screen)
+                    </label>
+                    <input
+                      id="reg-short-name"
+                      type="text"
+                      value={shortName}
+                      onChange={(e) => setShortName(e.target.value)}
+                      placeholder="e.g., Victory Accra"
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                  </div>
 
-              <div>
-                <label htmlFor="reg-admin-email" className="block font-semibold mb-1">
-                  Admin / Treasurer Email
-                </label>
-                <input
-                  id="reg-admin-email"
-                  type="email"
-                  value={adminEmail}
-                  onChange={(e) => {
-                    setAdminEmail(e.target.value);
-                    setFormError(null);
-                  }}
-                  placeholder="treasurer@yourchurch.org"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-              </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="reg-slug"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Your church’s own web address
+                    </label>
+                    <input
+                      id="reg-slug"
+                      type="text"
+                      value={slug}
+                      onChange={(e) => handleSlugChange(e.target.value)}
+                      placeholder="victory-accra"
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                    <p className="mt-1.5 text-[14px] text-[#4B5563] break-all">
+                      Web address preview:{' '}
+                      <span className="font-semibold text-[#101C4D]">
+                        https://{LANDING_SITE_CONFIG.appDomain}/c/{liveSlugPreview}
+                      </span>
+                    </p>
+                  </div>
 
-              <div>
-                <label htmlFor="reg-admin-password" className="block font-semibold mb-1">
-                  Admin Password (Optional)
-                </label>
-                <input
-                  id="reg-admin-password"
-                  type="password"
-                  value={adminPassword}
-                  onChange={(e) => {
-                    setAdminPassword(e.target.value);
-                    setFormError(null);
-                  }}
-                  placeholder="Create password (min 4 chars)"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="reg-preset"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Offering streams starter preset
+                    </label>
+                    <select
+                      id="reg-preset"
+                      value={preset}
+                      onChange={(e) => setPreset(e.target.value as OnboardingPresetType)}
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    >
+                      <option value="STANDARD">Standard (Tithes, General offering)</option>
+                      <option value="CHARISMATIC">
+                        Charismatic (Tithes, General, Seed faith, First fruit)
+                      </option>
+                      <option value="CUSTOM">Custom (Start blank)</option>
+                    </select>
+                  </div>
 
-              <div>
-                <label htmlFor="reg-confirm-password" className="block font-semibold mb-1">
-                  Confirm Password
-                </label>
-                <input
-                  id="reg-confirm-password"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    setFormError(null);
-                  }}
-                  placeholder="Confirm password"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="reg-color"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Church colour (for your signed-in app)
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <input
+                        id="reg-color"
+                        type="color"
+                        value={primaryColor}
+                        onChange={(e) => setPrimaryColor(e.target.value)}
+                        className="h-11 w-16 rounded-[4px] border border-[#C9D4F5] cursor-pointer bg-[#FFFFFF]"
+                      />
+                      <span className="text-[14px] text-[#4B5563]">
+                        Used on your own login screen and reports
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
 
-              {/* Full-width preset dropdown so selected text is never truncated */}
-              <div className="sm:col-span-2">
-                <label htmlFor="reg-preset" className="block font-semibold mb-1">
-                  Offering Starter Preset
-                </label>
-                <select
-                  id="reg-preset"
-                  value={preset}
-                  onChange={(e) => setPreset(e.target.value as OnboardingPresetType)}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                >
-                  <option value="STANDARD">Standard (Tithes, General Offering)</option>
-                  <option value="CHARISMATIC">
-                    Charismatic (Tithes, General Offering, Seed Faith, First Fruit)
-                  </option>
-                  <option value="CUSTOM">Custom (Blank Slate)</option>
-                </select>
-              </div>
+              {/* Group 2: Administrator */}
+              <fieldset className="space-y-4">
+                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
+                  Administrator
+                </legend>
 
-              <div className="sm:col-span-2 flex flex-wrap sm:flex-nowrap gap-3">
-                <div className="flex-1 min-w-[200px]">
-                  <label htmlFor="reg-tier" className="block font-semibold mb-1">
-                    Plan Tier
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="reg-admin-email"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Administrator or treasurer email *
+                    </label>
+                    <input
+                      id="reg-admin-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={adminEmail}
+                      onChange={(e) => {
+                        setAdminEmail(e.target.value);
+                        if (fieldErrors.adminEmail) {
+                          setFieldErrors((prev) => ({ ...prev, adminEmail: undefined }));
+                        }
+                      }}
+                      placeholder="treasurer@yourchurch.org"
+                      aria-invalid={Boolean(fieldErrors.adminEmail)}
+                      aria-describedby={fieldErrors.adminEmail ? 'err-admin-email' : undefined}
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                    {fieldErrors.adminEmail && (
+                      <p id="err-admin-email" className="mt-1 text-[13px] text-rose-700 font-medium">
+                        {fieldErrors.adminEmail}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-admin-password"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Admin password *
+                    </label>
+                    <input
+                      id="reg-admin-password"
+                      type="password"
+                      required
+                      minLength={12}
+                      autoComplete="new-password"
+                      value={adminPassword}
+                      onChange={(e) => {
+                        setAdminPassword(e.target.value);
+                        if (fieldErrors.adminPassword) {
+                          setFieldErrors((prev) => ({ ...prev, adminPassword: undefined }));
+                        }
+                      }}
+                      placeholder="At least 12 characters"
+                      aria-invalid={Boolean(fieldErrors.adminPassword)}
+                      aria-describedby="hint-admin-password"
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                    <p
+                      id="hint-admin-password"
+                      className={`mt-1 text-[13px] ${
+                        fieldErrors.adminPassword ? 'text-rose-700 font-medium' : 'text-[#4B5563]'
+                      }`}
+                    >
+                      {fieldErrors.adminPassword || 'Use at least 12 characters.'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-confirm-password"
+                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                    >
+                      Confirm password *
+                    </label>
+                    <input
+                      id="reg-confirm-password"
+                      type="password"
+                      required
+                      minLength={12}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        if (fieldErrors.confirmPassword) {
+                          setFieldErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                        }
+                      }}
+                      placeholder="Re-enter your password"
+                      aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                      aria-describedby={
+                        fieldErrors.confirmPassword ? 'err-confirm-password' : undefined
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
+                    />
+                    {fieldErrors.confirmPassword && (
+                      <p
+                        id="err-confirm-password"
+                        className="mt-1 text-[13px] text-rose-700 font-medium"
+                      >
+                        {fieldErrors.confirmPassword}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Group 3: Plan */}
+              <fieldset className="space-y-4">
+                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
+                  Plan
+                </legend>
+
+                <div className="pt-1">
+                  <label
+                    htmlFor="reg-tier"
+                    className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
+                  >
+                    Choose your plan
                   </label>
                   <select
                     id="reg-tier"
                     value={tier}
                     onChange={(e) => setTier(e.target.value as SubscriptionTier)}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                    className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
                   >
-                    <option value="single_assembly">Single Assembly (GHS 250 / mo)</option>
-                    <option value="multi_branch">Multi-Branch HQ (GHS 180 / branch / mo)</option>
+                    <option value="single_assembly">
+                      Single assembly — GHS 250 / month (GHS 3,000 / year)
+                    </option>
+                    <option value="multi_branch">
+                      Multi-branch — GHS 180 / branch / month
+                    </option>
                   </select>
                 </div>
-                <div>
-                  <label htmlFor="reg-color" className="block font-semibold mb-1">
-                    Brand Color
-                  </label>
-                  <input
-                    id="reg-color"
-                    type="color"
-                    value={primaryColor}
-                    onChange={(e) => setPrimaryColor(e.target.value)}
-                    className="h-9 w-16 rounded border border-[var(--surface-border)] cursor-pointer bg-[var(--surface-panel)]"
-                  />
-                </div>
-              </div>
+              </fieldset>
 
-              <div className="sm:col-span-2 pt-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-2">
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2.5 rounded-xl bg-[#1E3A8A] text-white font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] text-[16px] font-semibold transition-colors duration-150 disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Provisioning workspace...' : 'Provision Trial Church Workspace'}
+                  {isSubmitting ? 'Creating workspace...' : 'Create church workspace'}
                 </button>
+
+                {LANDING_SITE_CONFIG.demoContactHref && (
+                  <a
+                    href={LANDING_SITE_CONFIG.demoContactHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center justify-center min-h-[44px] px-4 text-[15px] font-ui font-semibold text-[#2547D0] hover:underline"
+                  >
+                    {LANDING_SITE_CONFIG.demoContactLabel || 'Request a demo'}
+                  </a>
+                )}
               </div>
             </form>
           </div>
         </section>
-
-        {/* Accessible FAQ Accordion */}
-        <section
-          id="faq"
-          ref={faqReveal.ref}
-          className={`max-w-4xl mx-auto px-4 sm:px-6 py-14 space-y-6 reveal-section ${
-            faqReveal.visible ? 'reveal-visible' : ''
-          }`}
-        >
-          <div className="text-center space-y-1">
-            <h2 className="font-serif text-2xl sm:text-3xl font-bold">
-              Frequently Asked Questions
-            </h2>
-            <p className="text-sm text-[var(--text-secondary)]">
-              Practical answers for Church Boards, Finance Committees, and Treasurers.
-            </p>
-          </div>
-
-          <div className="space-y-2.5">
-            {FAQ_ITEMS.map((faq) => {
-              const isOpen = openFaqId === faq.id;
-              const panelId = `${faq.id}-panel`;
-              return (
-                <div
-                  key={faq.id}
-                  className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-panel)] overflow-hidden"
-                >
-                  <h3>
-                    <button
-                      type="button"
-                      id={faq.id}
-                      aria-expanded={isOpen}
-                      aria-controls={panelId}
-                      onClick={() => setOpenFaqId(isOpen ? null : faq.id)}
-                      className="w-full px-5 py-3.5 text-left flex items-center justify-between gap-4 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]/60"
-                    >
-                      <span>{faq.question}</span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
-                          isOpen ? 'rotate-180' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </h3>
-                  {isOpen && (
-                    <div
-                      id={panelId}
-                      role="region"
-                      aria-labelledby={faq.id}
-                      className="px-5 pb-4 text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed border-t border-[var(--surface-border-subtle)] pt-3"
-                    >
-                      {faq.answer}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-[var(--surface-border)] bg-[var(--surface-panel)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8 text-xs">
-          <div className="md:col-span-5 space-y-2">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded bg-[#1E3A8A] text-white flex items-center justify-center">
+      {/* 10. Footer (Navy) */}
+      <footer className="bg-[#101C4D] text-[#FFFFFF]">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-14 grid grid-cols-1 md:grid-cols-12 gap-10">
+          <div className="md:col-span-5 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-[4px] bg-[#F5B62E] text-[#101C4D] flex items-center justify-center shrink-0">
                 <Landmark className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <span className="font-serif font-bold text-base">EcclesiaBooks GH</span>
+              </span>
+              <span className="landing-wordmark font-bold text-[18px] text-[#FFFFFF]">
+                EcclesiaBooks GH
+              </span>
             </div>
-            <p className="text-[var(--text-secondary)] leading-relaxed max-w-sm">
-              Offline-first double-entry church accounting and multi-branch financial stewardship platform built for assemblies across Ghana.
+            <p className="text-[15px] text-[#C9D4F5] leading-[1.55] max-w-[360px]">
+              Offline-ready church accounting for assemblies and denominations across Ghana.
             </p>
           </div>
 
-          <div className="md:col-span-3 space-y-2">
-            <p className="font-semibold text-[var(--text-primary)] uppercase tracking-wider text-[11px]">
-              Platform
-            </p>
-            <ul className="space-y-1.5 text-[var(--text-secondary)]">
-              <li><a href="#features" onClick={(e) => scrollToSection(e, 'features')} className="hover:text-[var(--text-primary)]">Features</a></li>
-              <li><a href="#reports" onClick={(e) => scrollToSection(e, 'reports')} className="hover:text-[var(--text-primary)]">Sample Reports</a></li>
-              <li><a href="#pricing" onClick={(e) => scrollToSection(e, 'pricing')} className="hover:text-[var(--text-primary)]">GHS Pricing</a></li>
-              <li><a href="#register" onClick={(e) => scrollToSection(e, 'register')} className="hover:text-[var(--text-primary)]">Register Church</a></li>
-              <li><a href="#faq" onClick={(e) => scrollToSection(e, 'faq')} className="hover:text-[var(--text-primary)]">FAQ</a></li>
+          <div className="md:col-span-3 space-y-3">
+            <p className="font-ui text-[14px] font-semibold text-[#FFFFFF]">Product</p>
+            <ul className="space-y-2 text-[15px] text-[#C9D4F5]">
+              {navLinks.map((item) => (
+                <li key={item.id}>
+                  <a
+                    href={`#${item.id}`}
+                    onClick={(e) => scrollToSection(e, item.id)}
+                    className="inline-flex items-center min-h-[36px] hover:text-[#FFFFFF] transition-colors duration-150"
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
+              <li>
+                <a
+                  href="#faq"
+                  onClick={(e) => scrollToSection(e, 'faq')}
+                  className="inline-flex items-center min-h-[36px] hover:text-[#FFFFFF] transition-colors duration-150"
+                >
+                  FAQ
+                </a>
+              </li>
             </ul>
           </div>
 
-          <div className="md:col-span-4 space-y-2">
-            <p className="font-semibold text-[var(--text-primary)] uppercase tracking-wider text-[11px]">
-              Contact &amp; Governance
-            </p>
-            <div className="space-y-1.5 text-[var(--text-secondary)]">
-              <p className="flex items-center gap-1.5">
-                <MessageCircle className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
-                <a href={LANDING_PLACEHOLDERS.whatsappHref} target="_blank" rel="noreferrer" className="hover:underline">
-                  WhatsApp: {LANDING_PLACEHOLDERS.whatsappDisplay}
-                </a>
-              </p>
-              <p className="flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
-                <a href={`mailto:${LANDING_PLACEHOLDERS.supportEmail}`} className="hover:underline">
-                  {LANDING_PLACEHOLDERS.supportEmail}
-                </a>
-              </p>
-              <div className="pt-2 flex flex-wrap gap-4 text-[11px] text-[var(--text-muted)]">
-                {/* TODO: Link to hosted Privacy Policy & Data Protection pages */}
-                <a href={LANDING_PLACEHOLDERS.privacyPolicyHref} className="hover:underline">
-                  Privacy Policy (TODO)
-                </a>
-                <a href={LANDING_PLACEHOLDERS.dataProtectionHref} className="hover:underline">
-                  Data Protection Policy (TODO)
-                </a>
-              </div>
+          <div className="md:col-span-4 space-y-3">
+            <p className="font-ui text-[14px] font-semibold text-[#FFFFFF]">Contact</p>
+            <div className="space-y-2 text-[15px] text-[#C9D4F5]">
+              {LANDING_SITE_CONFIG.supportEmail && (
+                <p>
+                  <a
+                    href={`mailto:${LANDING_SITE_CONFIG.supportEmail}`}
+                    className="inline-flex items-center gap-2 min-h-[36px] hover:text-[#FFFFFF] transition-colors duration-150"
+                  >
+                    <Mail className="w-4 h-4 text-[#F5B62E]" aria-hidden="true" />
+                    <span>{LANDING_SITE_CONFIG.supportEmail}</span>
+                  </a>
+                </p>
+              )}
+
+              {LANDING_SITE_CONFIG.whatsappHref && LANDING_SITE_CONFIG.whatsappDisplay && (
+                <p>
+                  <a
+                    href={LANDING_SITE_CONFIG.whatsappHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 min-h-[36px] hover:text-[#FFFFFF] transition-colors duration-150"
+                  >
+                    <MessageCircle className="w-4 h-4 text-[#F5B62E]" aria-hidden="true" />
+                    <span>WhatsApp: {LANDING_SITE_CONFIG.whatsappDisplay}</span>
+                  </a>
+                </p>
+              )}
+
+              {hasPolicies && (
+                <div className="pt-3 flex flex-wrap gap-4 text-[14px]">
+                  {LANDING_SITE_CONFIG.privacyPolicyHref && (
+                    <a
+                      href={LANDING_SITE_CONFIG.privacyPolicyHref}
+                      className="hover:text-[#FFFFFF] underline"
+                    >
+                      Privacy policy
+                    </a>
+                  )}
+                  {LANDING_SITE_CONFIG.dataProtectionHref && (
+                    <a
+                      href={LANDING_SITE_CONFIG.dataProtectionHref}
+                      className="hover:text-[#FFFFFF] underline"
+                    >
+                      Data protection policy
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </footer>
-
-      {/* Sample Report Preview Modal */}
-      {samplePreview && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Sample report preview"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-        >
-          <div className="bg-[var(--surface-panel)] border border-[var(--surface-border)] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--surface-border)] pb-3">
-              <h3 className="font-serif font-bold text-lg">
-                {samplePreview === 'counting'
-                  ? 'Sample Sunday Counting Sheet'
-                  : samplePreview === 'voucher'
-                  ? 'Sample Approved Payment Voucher'
-                  : 'Sample Monthly Cashbook Statement'}
-              </h3>
-              <button
-                type="button"
-                aria-label="Close sample preview"
-                onClick={() => setSamplePreview(null)}
-                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-4 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-ground)] text-xs space-y-2 font-sans tabular-nums">
-              <div className="font-serif font-bold text-sm">GRACE ASSEMBLY — LEGON BRANCH</div>
-              <div className="text-[var(--text-muted)]">
-                East Legon Boundary Rd, Accra · Tel: +233 24 900 1122
-              </div>
-              <hr className="border-[var(--surface-border)]" />
-              {samplePreview === 'counting' && (
-                <>
-                  <div>Service: Sunday First Service · Channels: Cash + MTN MoMo</div>
-                  <div>Tithes (15% HQ): GHS 4,200.00 | General Offering: GHS 3,150.00</div>
-                  <div>Seed Faith: GHS 1,800.00 | Building Fund (Restricted): GHS 2,500.00</div>
-                  <div className="font-bold pt-1">Signed: Counter A &amp; Counter B · POSTED</div>
-                </>
-              )}
-              {samplePreview === 'voucher' && (
-                <>
-                  <div>Voucher PV-FS-0041 · Status: APPROVED · Method: MoMo</div>
-                  <div>Payee: ECG Prepaid Utilities · Gross: GHS 1,200.00 · WHT: 0%</div>
-                  <div className="font-bold pt-1">Prepared: Fin. Sec · Approved: Treasurer</div>
-                </>
-              )}
-              {samplePreview === 'cashbook' && (
-                <>
-                  <div>Unrestricted General Funds Balance: GHS 46,500.00</div>
-                  <div>Restricted Project Funds (Building + Missions): GHS 7,600.00</div>
-                  <div className="font-bold pt-1">Total Liquid Cash, Bank &amp; MoMo: GHS 54,100.00</div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

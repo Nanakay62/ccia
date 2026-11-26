@@ -2,6 +2,23 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Self-hosted Open Sans fallback for Microsoft-style UI typography (Segoe UI is never self-hosted) */
+@font-face {
+  font-family: 'Open Sans';
+  src: url('/fonts/open-sans-400.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Open Sans';
+  src: url('/fonts/open-sans-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Surface Tokens (Paper & Ledger Tone) */
   --surface-ground: #f8f6f0;        /* warm paper off-white ground */
@@ -251,14 +268,97 @@ body.demo-mode-active::after {
 }
 
 /* ============================================================================
-   Landing Page: Subtle Floating Ledger Background & Micro-Animations
-   Animates ONLY transform and opacity for zero layout shift & smooth mobile GPU compositing
+   Public Landing Page Tokens, Typography, Glass & Subtle Margin Motion
+   Scoped to .landing-page so the signed-in app and church themes stay untouched.
    ============================================================================ */
+
+.landing-page {
+  --font-ui: "Segoe UI", "Open Sans", system-ui, sans-serif;
+  --font-body: var(--font-sans);
+
+  --lp-navy: #101C4D;
+  --lp-royal: #2547D0;
+  --lp-royal-hover: #1D3AB5;
+  --lp-gold: #F5B62E;
+  --lp-gold-hover: #E5A61E;
+  --lp-tint: #F4F7FF;
+  --lp-white: #FFFFFF;
+  --lp-ink: #111827;
+  --lp-muted: #4B5563;
+  --lp-pale-blue: #C9D4F5;
+  --lp-green: #0B6B4A;
+  --lp-green-bg: #DDF5EA;
+  --lp-border: #DCE3F4;
+
+  font-family: var(--font-body);
+  line-height: 1.55;
+  color: var(--lp-ink);
+  background-color: var(--lp-white);
+  user-select: text;
+}
+
+.landing-page .font-ui {
+  font-family: var(--font-ui);
+}
+
+.landing-page h1,
+.landing-page h2,
+.landing-page h3,
+.landing-page h4,
+.landing-page nav,
+.landing-page button {
+  font-family: var(--font-ui);
+}
+
+.landing-page .landing-wordmark {
+  font-family: var(--font-serif);
+}
+
+/* Glass effect #1: Sticky navigation (solid fallback, >= 85% opaque fill) */
+.landing-glass-nav {
+  background-color: #FFFFFF;
+  border-bottom: 1px solid #DCE3F4;
+}
+
+@supports (backdrop-filter: blur(10px)) {
+  .landing-glass-nav {
+    background-color: rgba(255, 255, 255, 0.88);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+}
+
+/* Glass effect #2: Hero phone preview shell (solid fallback, >= 85% opaque fill) */
+.landing-glass-phone {
+  background-color: #16255E;
+  border: 1px solid rgba(201, 212, 245, 0.28);
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .landing-glass-phone {
+    background-color: rgba(22, 37, 94, 0.86);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .landing-glass-nav {
+    background-color: #FFFFFF !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .landing-glass-phone {
+    background-color: #16255E !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
 
 @keyframes floating-ledger-drift {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) rotate(var(--fl-rot, 0deg));
+    transform: translate3d(0, 10px, 0) rotate(var(--fl-rot, 0deg));
   }
   15% {
     opacity: var(--fl-opacity, 0.08);
@@ -268,7 +368,7 @@ body.demo-mode-active::after {
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--fl-dx, 16px), var(--fl-dy, -90px), 0) rotate(var(--fl-rot, 0deg));
+    transform: translate3d(var(--fl-dx, 14px), var(--fl-dy, -72px), 0) rotate(var(--fl-rot, 0deg));
   }
 }
 
@@ -276,73 +376,34 @@ body.demo-mode-active::after {
   position: absolute;
   will-change: transform, opacity;
   animation-name: floating-ledger-drift;
-  animation-duration: var(--fl-dur, 26s);
+  animation-duration: var(--fl-dur, 28s);
   animation-delay: var(--fl-delay, 0s);
   animation-timing-function: linear;
   animation-iteration-count: infinite;
 }
 
-/* Fade out floating background behind the headline and right-hand card */
-.floating-ledger-mask {
-  -webkit-mask-image: radial-gradient(ellipse 52% 54% at 32% 48%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.75) 60%, rgba(0, 0, 0, 0.95) 85%, rgba(0, 0, 0, 0) 100%);
-  mask-image: radial-gradient(ellipse 52% 54% at 32% 48%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.75) 60%, rgba(0, 0, 0, 0.95) 85%, rgba(0, 0, 0, 0) 100%);
-}
-
-@keyframes hero-fade-rise {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
+/* Hide floating margin terms on smaller screens so they never crowd or overlap text */
+@media (max-width: 1023px) {
+  .floating-ledger-margins {
+    display: none !important;
   }
 }
 
-.animate-hero-enter {
-  animation: hero-fade-rise 500ms ease-out both;
+/* Swipeable mobile reports strip */
+.landing-reports-strip {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
 
-@keyframes stroke-draw {
-  from {
-    stroke-dasharray: 48;
-    stroke-dashoffset: 48;
-  }
-  to {
-    stroke-dasharray: 48;
-    stroke-dashoffset: 0;
-  }
-}
-
-.animate-stroke-draw path,
-.animate-stroke-draw polyline {
-  stroke-dasharray: 48;
-  stroke-dashoffset: 0;
-  animation: stroke-draw 750ms ease-out 150ms both;
-}
-
-.reveal-section {
-  opacity: 0;
-  transform: translate3d(0, 12px, 0);
-  transition: opacity 400ms ease-out, transform 400ms ease-out;
-}
-
-.reveal-section.reveal-visible {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
+.landing-reports-strip::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .floating-ledger-item,
-  .animate-hero-enter,
-  .animate-stroke-draw path,
-  .animate-stroke-draw polyline {
+  .floating-ledger-margins,
+  .floating-ledger-item {
+    display: none !important;
     animation: none !important;
     transform: none !important;
-  }
-  .reveal-section {
-    opacity: 1 !important;
-    transform: none !important;
-    transition: none !important;
   }
 }

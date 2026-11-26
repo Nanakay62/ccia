@@ -225,28 +225,42 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     expect(screen.getByText('Grace Assembly — Legon Branch')).toBeDefined();
   });
 
-  it('7. renders public LandingPageView and provisions a trial church with branded slug', () => {
+  it('7. renders public LandingPageView and creates a trial church with 12-char admin password', async () => {
     render(
       <FullProviderWrapper>
         <LandingPageView
           onNavigateLogin={() => {}}
           onNavigateApp={() => {}}
-          onNavigateSuperAdmin={() => {}}
         />
       </FullProviderWrapper>
     );
 
     expect(screen.getAllByText(/EcclesiaBooks GH/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Transparent Pricing in Ghana Cedis \(GHS\)/i)).toBeDefined();
-    expect(screen.getByLabelText(/Mobile preview of Sunday Counting Sheet/i)).toBeDefined();
+    expect(screen.getByText(/Simple pricing in Ghana Cedis/i)).toBeDefined();
+    expect(screen.getByLabelText(/Mobile preview of Sunday counting sheet/i)).toBeDefined();
 
     fireEvent.change(screen.getByPlaceholderText(/Victory Sanctuary Accra/i), {
       target: { value: 'New Covenant Temple' },
     });
     expect(screen.getByText(/\/c\/new-covenant-temple/i)).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /Provision Trial Church Workspace/i }));
 
-    expect(screen.getByText(/Church workspace provisioned!/i)).toBeDefined();
+    fireEvent.change(screen.getByLabelText(/Administrator or treasurer email/i), {
+      target: { value: 'treasurer@newcovenant.org' },
+    });
+    fireEvent.change(screen.getByLabelText(/Admin password/i), {
+      target: { value: 'NewCovenant2026!' },
+    });
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), {
+      target: { value: 'NewCovenant2026!' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create church workspace/i }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Your church workspace is ready/i)).toBeDefined();
+    });
     expect(screen.getAllByText(/\/c\/new-covenant-temple/i).length).toBeGreaterThanOrEqual(1);
     expect(slugifyChurchName('Grace Assembly — Legon!')).toBe('grace-assembly-legon');
 
@@ -413,7 +427,6 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
                 navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
               }}
               onNavigateApp={() => navigate('#/dashboard')}
-              onNavigateSuperAdmin={() => navigate('#/super-admin')}
             />
           )}
           {route.type === 'login' && <LockScreen />}
@@ -429,33 +442,39 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
       </FullProviderWrapper>
     );
 
-    fireEvent.change(screen.getByLabelText(/Church Full Name/i), {
+    fireEvent.change(screen.getByLabelText(/Church full name/i), {
       target: { value: 'Zion Blank Slate Chapel' },
     });
-    fireEvent.change(screen.getByLabelText(/Admin \/ Treasurer Email/i), {
+    fireEvent.change(screen.getByLabelText(/Administrator or treasurer email/i), {
       target: { value: 'admin@zionblankslate.org' },
     });
-    fireEvent.change(screen.getByLabelText(/Offering Starter Preset/i), {
+    fireEvent.change(screen.getByLabelText(/Offering streams starter preset/i), {
       target: { value: 'CUSTOM' },
     });
-    fireEvent.change(screen.getByLabelText(/Admin Password/i), {
-      target: { value: 'zionpass' },
+    fireEvent.change(screen.getByLabelText(/Admin password/i), {
+      target: { value: 'ZionChapel2026!' },
     });
-    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), {
-      target: { value: 'mismatch' },
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), {
+      target: { value: 'mismatch-password' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Provision Trial Church Workspace/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create church workspace/i }));
+    });
     expect(screen.getByText(/Passwords do not match/i)).toBeDefined();
 
     // Fix confirmation password & submit
-    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), {
-      target: { value: 'zionpass' },
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), {
+      target: { value: 'ZionChapel2026!' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Provision Trial Church Workspace/i }));
-    expect(screen.getByText(/Church workspace provisioned!/i)).toBeDefined();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create church workspace/i }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Your church workspace is ready/i)).toBeDefined();
+    });
 
     // Navigate to branded /c/zion-blank-slate-chapel portal
-    fireEvent.click(screen.getByRole('button', { name: /Open \/c\/zion-blank-slate-chapel Login Portal/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Sign in to your church workspace/i }));
     expect(screen.getByTestId('route-type').textContent).toBe('login');
     expect(screen.getByTestId('lock-state').textContent).toBe('LOCKED');
 
@@ -464,7 +483,7 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     expect(emailInput.value).toBe('admin@zionblankslate.org');
 
     fireEvent.change(screen.getByPlaceholderText(/Enter password/i), {
-      target: { value: 'zionpass' },
+      target: { value: 'ZionChapel2026!' },
     });
 
     await act(async () => {

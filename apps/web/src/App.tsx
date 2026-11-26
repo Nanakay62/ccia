@@ -159,12 +159,14 @@ const AppContent: React.FC = () => {
           navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
         }}
         onNavigateApp={() => navigate('#/dashboard')}
-        onNavigateSuperAdmin={() => navigate('#/super-admin')}
       />
     );
   }
 
   if (route.type === 'super-admin') {
+    if (isLocked || !currentUser.isSuperAdmin) {
+      return <LockScreen />;
+    }
     return (
       <SuperAdminView
         selectedChurchId={route.churchId}

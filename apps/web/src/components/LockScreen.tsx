@@ -698,14 +698,6 @@ export const LockScreen: React.FC = () => {
             >
               Platform Overview &amp; Pricing
             </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => navigate('#/super-admin')}
-              className="underline hover:text-[var(--text-primary)]"
-            >
-              Super Admin
-            </button>
           </div>
         </div>
       </div>

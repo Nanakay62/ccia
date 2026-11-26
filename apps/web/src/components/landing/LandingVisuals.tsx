@@ -1,226 +1,113 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { WifiOff, Check } from 'lucide-react';
 
 /**
- * Pure HTML/CSS mobile mockup of a Sunday Counting Sheet
- * showing dynamic offering rows, GHS tabular amounts, channel split,
- * and an offline sync badge.
+ * Hero mobile preview of a Sunday Counting Sheet using glass treatment (.landing-glass-phone).
+ * Displays uncut titles, tabular GHS figures, and cash denominations matching what the app supports
+ * (GHS 200, 100, 50, 20, 10, 5, 2, 1, 0.50, 0.20, 0.10).
  */
 export const PhoneCountingMockup: React.FC = () => {
   return (
     <div
-      className="mx-auto w-full max-w-[280px] rounded-[24px] border-4 border-[#1c1917]/85 dark:border-slate-700 bg-[var(--surface-panel)] p-3 shadow-md"
-      aria-label="Mobile preview of Sunday Counting Sheet working offline"
+      className="landing-glass-phone mx-auto w-full max-w-[340px] rounded-[24px] p-3.5 shadow-2xl"
+      aria-label="Mobile preview of Sunday counting sheet working offline"
     >
-      {/* Phone speaker notch */}
-      <div className="mx-auto mb-2.5 h-1.5 w-12 rounded-full bg-[var(--surface-border)]" />
+      {/* Inner phone screen */}
+      <div className="rounded-[18px] bg-[#FFFFFF] text-[#111827] border border-[#DCE3F4] overflow-hidden">
+        {/* Status bar */}
+        <div className="px-4 pt-3 pb-2.5 bg-[#F4F7FF] border-b border-[#DCE3F4] flex items-start justify-between gap-2">
+          <div>
+            <p className="font-ui text-[14px] font-semibold text-[#111827] leading-snug">
+              Sunday 1st Service
+            </p>
+            <p className="text-[12px] text-[#4B5563] tabular-nums">
+              Demo Assembly · 15 Nov 2026
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#DDF5EA] text-[#0B6B4A] font-ui text-[11px] font-semibold shrink-0">
+            <WifiOff className="w-3 h-3" aria-hidden="true" />
+            <span>Saved offline</span>
+          </span>
+        </div>
 
-      {/* App header inside phone */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--surface-border)]">
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
-            Sunday 1st Service
+        {/* Offering streams */}
+        <div className="px-4 py-3 space-y-2.5 text-[14px]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-medium text-[#111827]">Tithes</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded-[4px] bg-[#F4F7FF] text-[#2547D0] font-ui font-semibold">
+                Cash
+              </span>
+            </div>
+            <span className="font-semibold tabular-nums text-[#111827] shrink-0">
+              GHS 4,450.00
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-medium text-[#111827]">General offering</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded-[4px] bg-[#F4F7FF] text-[#2547D0] font-ui font-semibold">
+                MoMo
+              </span>
+            </div>
+            <span className="font-semibold tabular-nums text-[#111827] shrink-0">
+              GHS 2,840.00
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-medium text-[#111827]">Building fund</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded-[4px] bg-[#F4F7FF] text-[#2547D0] font-ui font-semibold">
+                Cheque
+              </span>
+            </div>
+            <span className="font-semibold tabular-nums text-[#111827] shrink-0">
+              GHS 1,500.00
+            </span>
+          </div>
+        </div>
+
+        {/* Supported GHS cash denominations summary */}
+        <div className="px-4 py-2.5 bg-[#F4F7FF] border-t border-[#DCE3F4] space-y-1.5 text-[12px]">
+          <p className="font-ui font-semibold text-[#111827]">
+            Cash count (GHS 200 to 0.10)
           </p>
-          <p className="text-[10px] text-[var(--text-muted)] tabular-nums">
-            15 Nov 2026 · Counter Team A
-          </p>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[#4B5563] tabular-nums">
+            <div className="flex justify-between">
+              <span>GHS 200 × 14</span>
+              <span className="font-medium text-[#111827]">2,800.00</span>
+            </div>
+            <div className="flex justify-between">
+              <span>GHS 100 × 12</span>
+              <span className="font-medium text-[#111827]">1,200.00</span>
+            </div>
+            <div className="flex justify-between">
+              <span>GHS 50 × 8</span>
+              <span className="font-medium text-[#111827]">400.00</span>
+            </div>
+            <div className="flex justify-between">
+              <span>GHS 20 – 0.10</span>
+              <span className="font-medium text-[#111827]">50.00</span>
+            </div>
+          </div>
         </div>
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
-          <WifiOff className="w-2.5 h-2.5" />
-          <span>Offline: will sync</span>
-        </span>
-      </div>
 
-      {/* Offering rows */}
-      <div className="py-2.5 space-y-2 text-[11px]">
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="font-medium text-[var(--text-primary)]">Tithes</span>
-            <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[#1e3a8a] dark:text-blue-300">
-              Cash
+        {/* Service total & two-counter confirmation */}
+        <div className="px-4 py-3 border-t border-[#DCE3F4] flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1 text-[12px] font-ui font-semibold text-[#0B6B4A]">
+            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>2 counters signed</span>
+          </div>
+          <div className="text-right tabular-nums">
+            <span className="block text-[11px] text-[#4B5563]">Service total</span>
+            <span className="font-ui text-[16px] font-semibold text-[#101C4D]">
+              GHS 8,790.00
             </span>
           </div>
-          <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-            GHS 4,250.00
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="font-medium text-[var(--text-primary)]">General Offering</span>
-            <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
-              MoMo
-            </span>
-          </div>
-          <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-            GHS 2,840.00
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="font-medium text-[var(--text-primary)]">Seed Faith</span>
-            <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[#1e3a8a] dark:text-blue-300">
-              Cash
-            </span>
-          </div>
-          <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-            GHS 1,120.00
-          </span>
-        </div>
-      </div>
-
-      {/* Totals strip */}
-      <div className="pt-2 border-t border-[var(--surface-border)] space-y-1 text-[10px]">
-        <div className="flex justify-between text-[var(--text-secondary)] tabular-nums">
-          <span>Physical Cash (200–1 GHS):</span>
-          <span>GHS 5,370.00</span>
-        </div>
-        <div className="flex justify-between text-[var(--text-secondary)] tabular-nums">
-          <span>MTN MoMo &amp; Telecel:</span>
-          <span>GHS 2,840.00</span>
-        </div>
-        <div className="flex justify-between pt-1 font-bold text-[11px] text-[#1e3a8a] dark:text-blue-300 tabular-nums">
-          <span>Service Total</span>
-          <span>GHS 8,210.00</span>
         </div>
       </div>
     </div>
   );
 };
-
-/**
- * Miniature rendered HTML/CSS preview thumbnails for the Sample Reports section.
- */
-export const ReportThumbnail: React.FC<{ kind: 'counting' | 'voucher' | 'cashbook' }> = ({
-  kind,
-}) => {
-  return (
-    <div
-      aria-hidden="true"
-      className="w-full rounded-lg border border-[var(--surface-border)] bg-[var(--surface-panel)] p-3 text-[10px] leading-tight space-y-2 shadow-sm"
-    >
-      {/* Miniature letterhead */}
-      <div className="flex items-center justify-between border-b border-[var(--surface-border-subtle)] pb-1.5">
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-[#1e3a8a]" />
-          <span className="font-serif font-bold text-[10px] text-[var(--text-primary)]">
-            Grace Legon Assembly
-          </span>
-        </div>
-        <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-          {kind === 'counting' ? 'CS-042' : kind === 'voucher' ? 'PV-041' : 'NOV 2026'}
-        </span>
-      </div>
-
-      {kind === 'counting' && (
-        <div className="space-y-1 tabular-nums text-[var(--text-secondary)]">
-          <div className="flex justify-between">
-            <span>200 × 12 notes</span>
-            <span className="font-semibold text-[var(--text-primary)]">GHS 2,400.00</span>
-          </div>
-          <div className="flex justify-between">
-            <span>100 × 18 notes</span>
-            <span className="font-semibold text-[var(--text-primary)]">GHS 1,800.00</span>
-          </div>
-          <div className="flex justify-between">
-            <span>MTN MoMo (6 txns)</span>
-            <span className="font-semibold text-[var(--text-primary)]">GHS 1,450.00</span>
-          </div>
-          <div className="pt-1 border-t border-[var(--surface-border-subtle)] flex justify-between font-bold text-[#1e3a8a] dark:text-blue-300">
-            <span>2-Counter Signed</span>
-            <span>GHS 5,650.00</span>
-          </div>
-        </div>
-      )}
-
-      {kind === 'voucher' && (
-        <div className="space-y-1 tabular-nums text-[var(--text-secondary)]">
-          <div className="flex justify-between">
-            <span>Payee: ECG Prepaid</span>
-            <span className="px-1 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold text-[9px]">
-              APPROVED
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span>Gross / WHT (0%)</span>
-            <span className="font-semibold text-[var(--text-primary)]">GHS 1,200.00</span>
-          </div>
-          <div className="pt-1 border-t border-[var(--surface-border-subtle)] flex justify-between text-[9px] text-[var(--text-muted)]">
-            <span>Prepared: Fin. Sec</span>
-            <span>Approved: Treasurer</span>
-          </div>
-        </div>
-      )}
-
-      {kind === 'cashbook' && (
-        <div className="space-y-1 tabular-nums text-[var(--text-secondary)]">
-          <div className="flex justify-between">
-            <span>Unrestricted General</span>
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-              GHS 46,500.00
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span>Restricted Building/Missions</span>
-            <span className="font-semibold text-amber-700 dark:text-amber-400">
-              GHS 7,600.00
-            </span>
-          </div>
-          <div className="pt-1 border-t border-[var(--surface-border-subtle)] flex justify-between font-bold text-[var(--text-primary)]">
-            <span>Net Cash, Bank &amp; MoMo</span>
-            <span>GHS 54,100.00</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-/**
- * Subtle animated Trial Balance pill with stroke-draw checkmark.
- */
-export const TrialBalanceDrawPill: React.FC = () => {
-  return (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums">
-      <span>Trial Balance</span>
-      <Check className="w-3.5 h-3.5 stroke-[2.5] animate-stroke-draw" />
-    </span>
-  );
-};
-
-/**
- * Lightweight count-up hook that runs once under 1.1s and skips under reduced motion.
- */
-export function useOnceCountUp(target: number, durationMs = 900): number {
-  const [value, setValue] = useState(target);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const reduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      setValue(target);
-      return;
-    }
-
-    let rafId = 0;
-    const start = performance.now();
-    setValue(0);
-
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - start) / durationMs);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setValue(Math.round(target * eased));
-      if (progress < 1) {
-        rafId = window.requestAnimationFrame(step);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [target, durationMs]);
-
-  return value;
-}

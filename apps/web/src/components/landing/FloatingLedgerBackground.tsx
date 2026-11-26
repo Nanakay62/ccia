@@ -4,18 +4,18 @@ import {
   type FloatingPoolItem,
 } from './floatingLedgerConfig.js';
 
-interface SpawnedItem {
+interface SpawnedMarginItem {
   readonly slotId: number;
+  readonly side: 'left' | 'right';
   readonly item: FloatingPoolItem;
-  readonly startX: number; // %
+  readonly offsetPct: number; // % from left or right edge (strictly inside outer margin)
   readonly startY: number; // %
   readonly driftX: number; // px
-  readonly driftY: number; // px (negative = upward)
+  readonly driftY: number; // px
   readonly rotation: number; // deg
   readonly peakOpacity: number;
   readonly durationSec: number;
   readonly delaySec: number;
-  readonly blurPx: number;
 }
 
 function randomBetween(min: number, max: number): number {
@@ -45,7 +45,7 @@ function createSpawnedItem(
   slotId: number,
   excludeTexts: Set<string>,
   initialMount: boolean
-): SpawnedItem {
+): SpawnedMarginItem {
   const item = pickRandomItem(excludeTexts);
   const [minDur, maxDur] = FLOATING_LEDGER_CONFIG.durationRangeSec;
   const durationSec = randomBetween(minDur, maxDur);
@@ -54,26 +54,23 @@ function createSpawnedItem(
       ? FLOATING_LEDGER_CONFIG.scriptureOpacityRange
       : FLOATING_LEDGER_CONFIG.accountingOpacityRange;
 
-  // Bias drift upward & slightly diagonal with subtle horizontal variation
-  const driftY = -randomBetween(60, 130);
-  const driftX = randomBetween(-48, 48);
+  const side: 'left' | 'right' = slotId % 2 === 0 ? 'left' : 'right';
 
   return {
     slotId,
+    side,
     item,
-    startX: randomBetween(4, 88),
-    startY: randomBetween(12, 92),
-    driftX,
-    driftY,
+    offsetPct: randomBetween(1, 3.5),
+    startY: 16 + ((slotId * 23) % 68),
+    driftX: side === 'left' ? randomBetween(-8, 8) : randomBetween(-8, 8),
+    driftY: -randomBetween(44, 84),
     rotation: randomBetween(
       FLOATING_LEDGER_CONFIG.rotationRangeDeg[0],
       FLOATING_LEDGER_CONFIG.rotationRangeDeg[1]
     ),
     peakOpacity: randomBetween(minOp, maxOp),
     durationSec,
-    // Negative delay on initial mount distributes items smoothly mid-lifecycle
-    delaySec: initialMount ? -randomBetween(0, durationSec * 0.6) : randomBetween(0, 2.5),
-    blurPx: Math.random() < 0.35 ? randomBetween(0.4, FLOATING_LEDGER_CONFIG.blurRangePx[1]) : 0,
+    delaySec: initialMount ? -randomBetween(0, durationSec * 0.6) : randomBetween(0, 2),
   };
 }
 
@@ -82,12 +79,13 @@ interface FloatingLedgerBackgroundProps {
 }
 
 /**
- * Renders subtle, low-opacity floating accounting entries and short scriptures
- * behind the hero section only. Pure CSS keyframes + CSS custom properties.
+ * Renders subtle accounting terms, numbers, and short Bible verses strictly
+ * inside empty outer margins on wide viewports (>= 1280px).
+ * Disabled on small screens and when prefers-reduced-motion is enabled.
  */
 export const FloatingLedgerBackground: React.FC<FloatingLedgerBackgroundProps> = ({ heroRef }) => {
-  const [items, setItems] = useState<SpawnedItem[]>([]);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const [items, setItems] = useState<SpawnedMarginItem[]>([]);
+  const [enabled, setEnabled] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const isTabHiddenRef = useRef(false);
   const isHeroOffscreenRef = useRef(false);
@@ -104,52 +102,53 @@ export const FloatingLedgerBackground: React.FC<FloatingLedgerBackgroundProps> =
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
 
-    const updateMotionPreference = () => {
-      const prefersReduced = Boolean(motionQuery?.matches);
-      setReducedMotion(prefersReduced);
-      if (prefersReduced) {
-        setItems([]);
-        return;
-      }
-
-      const isMobile = window.innerWidth < FLOATING_LEDGER_CONFIG.mobileBreakpointPx;
-      const targetCount = isMobile
-        ? FLOATING_LEDGER_CONFIG.mobileCount
-        : FLOATING_LEDGER_CONFIG.desktopCount;
-
-      const used = new Set<string>();
-      const spawned: SpawnedItem[] = [];
-      for (let i = 0; i < targetCount; i++) {
-        const entry = createSpawnedItem(i, used, true);
-        used.add(entry.item.text);
-        spawned.push(entry);
-      }
-      setItems(spawned);
+    const updateEnabled = () => {
+      const reduced = Boolean(motionQuery?.matches);
+      const wideEnough = window.innerWidth >= FLOATING_LEDGER_CONFIG.minViewportPx;
+      setEnabled(!reduced && wideEnough);
     };
 
-    updateMotionPreference();
-    motionQuery?.addEventListener?.('change', updateMotionPreference);
-    window.addEventListener('resize', updateMotionPreference, { passive: true });
+    updateEnabled();
+    window.addEventListener('resize', updateEnabled);
+    motionQuery?.addEventListener?.('change', updateEnabled);
 
     return () => {
-      motionQuery?.removeEventListener?.('change', updateMotionPreference);
-      window.removeEventListener('resize', updateMotionPreference);
+      window.removeEventListener('resize', updateEnabled);
+      motionQuery?.removeEventListener?.('change', updateEnabled);
     };
   }, []);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
+    if (!enabled) {
+      setItems([]);
+      return;
+    }
+
+    const used = new Set<string>();
+    const initial: SpawnedMarginItem[] = [];
+    for (let i = 0; i < FLOATING_LEDGER_CONFIG.desktopCount; i++) {
+      const spawned = createSpawnedItem(i, used, true);
+      used.add(spawned.item.text);
+      initial.push(spawned);
+    }
+    setItems(initial);
+  }, [enabled]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !enabled) return;
+
     const handleVisibility = () => {
       isTabHiddenRef.current = document.hidden;
       syncPausedState();
     };
+
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
-    const target = heroRef.current;
-    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined' || !enabled) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -160,66 +159,51 @@ export const FloatingLedgerBackground: React.FC<FloatingLedgerBackgroundProps> =
       },
       { threshold: 0.05 }
     );
-    observer.observe(target);
+
+    observer.observe(el);
     return () => observer.disconnect();
-  }, [heroRef]);
+  }, [heroRef, enabled]);
 
-  const handleCycleRespawn = (slotId: number) => {
-    setItems((prev) => {
-      const activeTexts = new Set(prev.map((p) => p.item.text));
-      return prev.map((entry) =>
-        entry.slotId === slotId ? createSpawnedItem(slotId, activeTexts, false) : entry
-      );
-    });
-  };
-
-  if (reducedMotion || items.length === 0) {
-    return null;
-  }
+  if (!enabled || items.length === 0) return null;
 
   return (
     <div
       aria-hidden="true"
-      className="floating-ledger-mask pointer-events-none absolute inset-0 overflow-hidden z-0 select-none"
+      className="floating-ledger-margins pointer-events-none select-none absolute inset-0 overflow-hidden z-0 hidden xl:block"
     >
-      {items.map((entry) => {
-        const style = {
-          left: `${entry.startX}%`,
-          top: `${entry.startY}%`,
-          '--fl-dx': `${entry.driftX.toFixed(1)}px`,
-          '--fl-dy': `${entry.driftY.toFixed(1)}px`,
-          '--fl-rot': `${entry.rotation.toFixed(2)}deg`,
-          '--fl-opacity': entry.peakOpacity.toFixed(3),
-          '--fl-dur': `${entry.durationSec.toFixed(2)}s`,
-          '--fl-delay': `${entry.delaySec.toFixed(2)}s`,
-          filter: entry.blurPx > 0 ? `blur(${entry.blurPx.toFixed(2)}px)` : undefined,
+      {items.map((slot) => {
+        const style: React.CSSProperties & Record<string, string | number> = {
+          top: `${slot.startY}%`,
+          ...(slot.side === 'left'
+            ? { left: `${slot.offsetPct}%` }
+            : { right: `${slot.offsetPct}%` }),
+          '--fl-dx': `${slot.driftX.toFixed(1)}px`,
+          '--fl-dy': `${slot.driftY.toFixed(1)}px`,
+          '--fl-rot': `${slot.rotation.toFixed(2)}deg`,
+          '--fl-opacity': slot.peakOpacity.toFixed(3),
+          '--fl-dur': `${slot.durationSec.toFixed(1)}s`,
+          '--fl-delay': `${slot.delaySec.toFixed(2)}s`,
           animationPlayState: isPaused ? 'paused' : 'running',
-        } as React.CSSProperties;
-
-        if (entry.item.kind === 'scripture') {
-          return (
-            <div
-              key={`${entry.slotId}-${entry.item.text.slice(0, 12)}`}
-              style={style}
-              onAnimationIteration={() => handleCycleRespawn(entry.slotId)}
-              className="floating-ledger-item max-w-[230px] font-serif italic text-[13px] sm:text-[15px] leading-snug text-[#1e3a8a] dark:text-slate-300"
-            >
-              <span>{entry.item.text}</span>
-              <span className="block text-[10px] not-italic font-sans tracking-wide opacity-80 mt-0.5">
-                {entry.item.reference}
-              </span>
-            </div>
-          );
-        }
+        };
 
         return (
           <div
-            key={`${entry.slotId}-${entry.item.text}`}
+            key={slot.slotId}
+            className="floating-ledger-item max-w-[136px] text-[#C9D4F5]"
             style={style}
-            onAnimationIteration={() => handleCycleRespawn(entry.slotId)}
-            className="floating-ledger-item font-sans tabular-nums text-[12px] sm:text-[13px] font-medium tracking-tight text-[#334155] dark:text-slate-300 whitespace-nowrap"
           >
-            {entry.item.text}
+            {slot.item.kind === 'scripture' ? (
+              <div className="leading-snug">
+                <p className="italic text-[12px]">{slot.item.text}</p>
+                <p className="text-[11px] mt-0.5 not-italic opacity-80">
+                  — {slot.item.reference}
+                </p>
+              </div>
+            ) : (
+              <span className="font-ui text-[13px] font-semibold tabular-nums tracking-tight whitespace-nowrap">
+                {slot.item.text}
+              </span>
+            )}
           </div>
         );
       })}
