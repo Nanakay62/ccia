@@ -69,10 +69,10 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Calvary Crystal Church Accounting',
-        short_name: 'CalvaryCrystal',
+        name: 'DycsonLedger — Church Accounting',
+        short_name: 'DycsonLedger',
         description: 'Offline-first double-entry accounting PWA for church financial administration',
-        theme_color: '#1e3a8a',
+        theme_color: '#101C4D',
         background_color: '#ffffff',
         display: 'standalone',
         icons: [

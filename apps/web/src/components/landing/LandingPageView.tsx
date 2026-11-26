@@ -374,7 +374,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
               <Landmark className="w-5 h-5" aria-hidden="true" />
             </span>
             <span className="landing-wordmark font-bold text-[19px] tracking-tight text-[#101C4D] truncate">
-              EcclesiaBooks GH
+              DycsonLedger
             </span>
           </a>
 
@@ -1272,7 +1272,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
                 <Landmark className="w-4 h-4" aria-hidden="true" />
               </span>
               <span className="landing-wordmark font-bold text-[18px] text-[#FFFFFF]">
-                EcclesiaBooks GH
+                DycsonLedger
               </span>
             </div>
             <p className="text-[15px] text-[#C9D4F5] leading-[1.55] max-w-[360px]">

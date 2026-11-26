@@ -49,10 +49,10 @@ export const PaymentsTabSection: React.FC<{
       RecordedBy: p.recordedByName,
     }));
     if (kind === 'csv') {
-      exportReportToCSV(rows, 'ecclesiabooks_license_payments');
+      exportReportToCSV(rows, 'dycsonledger_license_payments');
     } else {
-      exportReportToExcel(rows, 'ecclesiabooks_license_payments', {
-        title: 'ECCLESIABOOKS GH — LICENSE PAYMENTS LEDGER',
+      exportReportToExcel(rows, 'dycsonledger_license_payments', {
+        title: 'DYCSONLEDGER — LICENSE PAYMENTS LEDGER',
         currency: 'GHS',
       });
     }

@@ -62,7 +62,7 @@ const RootRouter: React.FC = () => {
     <Suspense
       fallback={
         <div className="min-h-screen flex items-center justify-center bg-[#F4F7FF] text-[#101C4D] text-sm font-medium">
-          Loading EcclesiaBooks GH...
+          Loading DycsonLedger...
         </div>
       }
     >

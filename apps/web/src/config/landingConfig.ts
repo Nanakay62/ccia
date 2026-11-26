@@ -28,8 +28,8 @@ export interface LandingSiteConfig {
  * Privacy Policy and Data Protection Policy URLs must be populated before launch.
  */
 export const LANDING_SITE_CONFIG: LandingSiteConfig = {
-  appDomain: 'ecclesiabooks.gh',
-  supportEmail: 'hello@ecclesiabooks.gh',
+  appDomain: 'dycsonledger.gh',
+  supportEmail: 'hello@dycsonledger.gh',
   whatsappHref: '',
   whatsappDisplay: '',
   demoContactHref: '',

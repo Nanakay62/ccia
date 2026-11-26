@@ -330,7 +330,7 @@ export const LockScreen: React.FC = () => {
               <Landmark className="w-5 h-5" aria-hidden="true" />
             </span>
             <span className="landing-wordmark font-bold text-[18px] sm:text-[19px] tracking-tight text-[#101C4D] whitespace-nowrap">
-              EcclesiaBooks GH
+              DycsonLedger
             </span>
           </button>
 
@@ -731,7 +731,7 @@ export const LockScreen: React.FC = () => {
                   } stored safely offline`
                 : 'All entries synced'}
             </p>
-            <p className="text-[12px]">EcclesiaBooks GH · v1.0.0</p>
+            <p className="text-[12px]">DycsonLedger · v1.0.0</p>
           </div>
         </div>
       </div>

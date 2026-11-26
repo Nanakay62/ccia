@@ -235,7 +235,7 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
       </FullProviderWrapper>
     );
 
-    expect(screen.getAllByText(/EcclesiaBooks GH/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/DycsonLedger/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Simple pricing in Ghana Cedis/i)).toBeDefined();
     expect(screen.getByLabelText(/Mobile preview of Sunday counting sheet/i)).toBeDefined();
 
