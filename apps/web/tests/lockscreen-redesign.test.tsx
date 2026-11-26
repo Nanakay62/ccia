@@ -206,7 +206,7 @@ describe('Lock Screen Redesign & Specification Compliance', () => {
 
     // Small footer text
     expect(screen.getByText(/unsynced entry stored safely offline|All entries synced/i)).toBeDefined();
-    expect(screen.getByText(/CCIA Accounting • v1\.0\.0/i)).toBeDefined();
+    expect(screen.getByText(/EcclesiaBooks GH · v1\.0\.0/i)).toBeDefined();
 
     // Clicking "Switch user" opens Role Switcher modal
     fireEvent.click(switchUserBtn);
