@@ -714,7 +714,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (isLocked) return;
     const timeoutMs = authPolicyConfig.idleTimeoutMinutes * 60 * 1000;
-    let timer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout>;
 
     const resetIdleTimer = () => {
       clearTimeout(timer);
@@ -908,11 +908,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const isTestOrDemo = (): boolean => {
         try {
+          const proc = (globalThis as any).process;
           return (
             localStorage.getItem('church_demo_mode') === 'true' ||
             (typeof import.meta !== 'undefined' &&
               ((import.meta as any).env?.MODE === 'test' || Boolean((import.meta as any).env?.DEV))) ||
-            (typeof process !== 'undefined' && Boolean(process.env?.VITEST || process.env?.NODE_ENV === 'test'))
+            Boolean(proc?.env?.VITEST || proc?.env?.NODE_ENV === 'test')
           );
         } catch {
           return false;
@@ -1139,10 +1140,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (userMfa?.secretBase32 && verifyTotpCode({ token: clean, secretBase32: userMfa.secretBase32 })) {
         return true;
       }
+      const proc = (globalThis as any).process;
       const allowDevShortcuts =
         (typeof window !== 'undefined' && localStorage.getItem('church_demo_mode') === 'true') ||
         (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test') ||
-        (typeof process !== 'undefined' && Boolean(process.env?.VITEST || process.env?.NODE_ENV === 'test'));
+        Boolean(proc?.env?.VITEST || proc?.env?.NODE_ENV === 'test');
       if ((allowDevShortcuts || !userMfa?.isEnrolled) && (clean === '1234' || clean === '123456' || clean === '0000')) {
         return true;
       }

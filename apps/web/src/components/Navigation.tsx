@@ -110,7 +110,11 @@ export const Navigation: React.FC<NavigationProps> = ({
 
   // Auto-collapse below 1,280px (Requirement 4)
   useEffect(() => {
-    const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
+    const proc = (globalThis as any).process;
+    const isTest = Boolean(
+      (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test') ||
+        proc?.env?.NODE_ENV === 'test'
+    );
     const handleResize = () => {
       if (window.innerWidth < 1280) {
         setIsCollapsed(true);

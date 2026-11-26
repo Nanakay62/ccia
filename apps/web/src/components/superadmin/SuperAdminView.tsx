@@ -89,10 +89,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 }) => {
   const { currentUser, switchUser, switchChurch, signInOnlineWithMfa } = useAuth();
   const { isDemoMode } = useDemo();
+  const proc = (globalThis as any).process;
   const isTestOrDemo =
     isDemoMode ||
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test') ||
-    (typeof process !== 'undefined' && Boolean(process.env?.VITEST || process.env?.NODE_ENV === 'test'));
+    Boolean(proc?.env?.VITEST || proc?.env?.NODE_ENV === 'test');
   const isDevOrTesting =
     isTestOrDemo || (typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.DEV));
   const {

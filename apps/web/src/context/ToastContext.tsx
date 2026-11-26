@@ -25,7 +25,7 @@ export const ToastContext = createContext<ToastContextValue | undefined>(undefin
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const timersRef = useRef<Map<string, { timeoutId: NodeJS.Timeout; remaining: number; startedAt: number }>>(
+  const timersRef = useRef<Map<string, { timeoutId: ReturnType<typeof setTimeout>; remaining: number; startedAt: number }>>(
     new Map()
   );
 
