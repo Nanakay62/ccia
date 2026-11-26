@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Landmark,
   WifiOff,
   ShieldCheck,
   Users,
@@ -368,14 +367,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center gap-2.5 min-h-[44px] min-w-0 focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px]"
+            className="flex items-center min-h-[44px] min-w-0 focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px]"
           >
-            <span className="w-9 h-9 rounded-[4px] bg-[#101C4D] text-[#F5B62E] flex items-center justify-center shrink-0">
-              <Landmark className="w-5 h-5" aria-hidden="true" />
-            </span>
-            <span className="landing-wordmark font-bold text-[19px] tracking-tight text-[#101C4D] truncate">
-              DycsonLedger
-            </span>
+            <img
+              src="/images/brand/dycsonledger-logo-transparent.webp"
+              alt="DycsonLedger — Church Accounting Software"
+              width={180}
+              height={69}
+              className="h-10 sm:h-11 w-auto object-contain"
+            />
+            <span className="sr-only">DycsonLedger</span>
           </a>
 
           {/* Desktop Navigation */}
@@ -1267,11 +1268,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
       <footer className="bg-[#101C4D] text-[#FFFFFF]">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-14 grid grid-cols-1 md:grid-cols-12 gap-10">
           <div className="md:col-span-5 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-[4px] bg-[#F5B62E] text-[#101C4D] flex items-center justify-center shrink-0">
-                <Landmark className="w-4 h-4" aria-hidden="true" />
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-[6px] bg-[#FFFFFF] p-1 flex items-center justify-center shrink-0">
+                <img
+                  src="/images/brand/dycsonledger-mark.svg"
+                  alt=""
+                  aria-hidden="true"
+                  width={32}
+                  height={32}
+                  className="w-full h-full object-contain"
+                />
               </span>
-              <span className="landing-wordmark font-bold text-[18px] text-[#FFFFFF]">
+              <span className="landing-wordmark font-bold text-[19px] text-[#FFFFFF]">
                 DycsonLedger
               </span>
             </div>

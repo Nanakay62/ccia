@@ -324,14 +324,16 @@ export const LockScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('#/landing')}
-            className="flex items-center gap-2.5 min-h-[44px] text-left focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px]"
+            className="flex items-center min-h-[44px] text-left focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px]"
           >
-            <span className="w-9 h-9 rounded-[4px] bg-[#101C4D] text-[#F5B62E] flex items-center justify-center shrink-0">
-              <Landmark className="w-5 h-5" aria-hidden="true" />
-            </span>
-            <span className="landing-wordmark font-bold text-[18px] sm:text-[19px] tracking-tight text-[#101C4D] whitespace-nowrap">
-              DycsonLedger
-            </span>
+            <img
+              src="/images/brand/dycsonledger-logo-transparent.webp"
+              alt="DycsonLedger"
+              width={168}
+              height={64}
+              className="h-9 sm:h-10 w-auto object-contain"
+            />
+            <span className="sr-only">DycsonLedger</span>
           </button>
 
           <button
@@ -349,18 +351,26 @@ export const LockScreen: React.FC = () => {
         <div className="w-full max-w-[420px] flex flex-col items-center text-center space-y-5">
           {/* Church Emblem / Branded Logo */}
           <div
-            className="w-14 h-14 rounded-[8px] bg-[#101C4D] text-[#F5B62E] border border-[#101C4D] flex items-center justify-center shadow-sm overflow-hidden"
+            className="w-16 h-16 rounded-[8px] bg-[#FFFFFF] border border-[#DCE3F4] flex items-center justify-center shadow-sm overflow-hidden p-1.5"
             style={
-              isBrandedPortal && activeChurch.primaryColor
+              isBrandedPortal && activeChurch.primaryColor && !effectiveLogo
                 ? { backgroundColor: activeChurch.primaryColor, borderColor: activeChurch.primaryColor }
                 : undefined
             }
             aria-hidden="true"
           >
             {effectiveLogo ? (
-              <img src={effectiveLogo} alt={activeChurch.name} className="w-full h-full object-contain bg-white p-1" />
+              <img src={effectiveLogo} alt={activeChurch.name} className="w-full h-full object-contain" />
+            ) : isBrandedPortal ? (
+              <Landmark className="w-7 h-7 text-[#FFFFFF]" />
             ) : (
-              <Landmark className="w-7 h-7" />
+              <img
+                src="/images/brand/dycsonledger-mark.svg"
+                alt=""
+                width={48}
+                height={48}
+                className="w-full h-full object-contain"
+              />
             )}
           </div>
 
