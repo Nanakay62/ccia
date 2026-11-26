@@ -19,31 +19,50 @@ describe('Permissions & Roles Domain Module', () => {
   });
 
   describe('Treasurer role', () => {
-    it('has full ledger permissions including period close, rate setting, and override', () => {
+    it('has full ledger permissions including period close, rate setting, override, and team management', () => {
       expect(hasPermission('Treasurer', 'ledger:post_entry')).toBe(true);
       expect(hasPermission('Treasurer', 'ledger:close_period')).toBe(true);
       expect(hasPermission('Treasurer', 'ledger:set_exchange_rate')).toBe(true);
       expect(hasPermission('Treasurer', 'ledger:override_overdraft')).toBe(true);
       expect(hasPermission('Treasurer', 'ledger:run_trial_balance_doctor')).toBe(true);
       expect(hasPermission('Treasurer', 'ledger:act_on_trial_balance_doctor')).toBe(true);
+      expect(hasPermission('Treasurer', 'expenses:approve_requisition')).toBe(true);
+      expect(hasPermission('Treasurer', 'admin:manage_users')).toBe(true);
+      expect(hasPermission('Treasurer', 'admin:manage_roles')).toBe(true);
+      expect(hasPermission('Treasurer', 'admin:manage_devices')).toBe(true);
     });
   });
 
   describe('Finance Secretary role', () => {
-    it('can post entries and manage giving but CANNOT close periods or change roles', () => {
+    it('prepares vouchers and posts operational entries but CANNOT access counting sheets, tithes, offerings, period close, or role admin', () => {
       expect(hasPermission('Finance Secretary', 'ledger:post_entry')).toBe(true);
-      expect(hasPermission('Finance Secretary', 'income:enter_giving')).toBe(true);
+      expect(hasPermission('Finance Secretary', 'expenses:prepare_voucher')).toBe(true);
+      expect(hasPermission('Finance Secretary', 'income:enter_giving')).toBe(false);
+      expect(hasPermission('Finance Secretary', 'offerings:view_summary')).toBe(false);
+      expect(hasPermission('Finance Secretary', 'tithes:view_summary')).toBe(false);
+      expect(hasPermission('Finance Secretary', 'tithes:record_batch')).toBe(false);
       expect(hasPermission('Finance Secretary', 'ledger:close_period')).toBe(false);
       expect(hasPermission('Finance Secretary', 'admin:manage_roles')).toBe(false);
     });
   });
 
   describe('Counter role', () => {
-    it('only creates and signs weekly counting sheets', () => {
+    it('creates and signs counting sheets and records tithe batches without posting ledger or viewing individual giving', () => {
       expect(hasPermission('Counter', 'income:create_counting_sheet')).toBe(true);
       expect(hasPermission('Counter', 'income:sign_counting_sheet')).toBe(true);
+      expect(hasPermission('Counter', 'tithes:record_batch')).toBe(true);
+      expect(hasPermission('Counter', 'tithes:view_summary')).toBe(true);
+      expect(hasPermission('Counter', 'tithes:post_batch')).toBe(false);
       expect(hasPermission('Counter', 'ledger:post_entry')).toBe(false);
       expect(hasPermission('Counter', 'reports:view_financial')).toBe(false);
+    });
+  });
+
+  describe('Pastor / Elder role', () => {
+    it('approves requisitions and views financial reports and individual tithes', () => {
+      expect(hasPermission('Pastor / Elder', 'expenses:approve_requisition')).toBe(true);
+      expect(hasPermission('Pastor / Elder', 'tithes:view_individual')).toBe(true);
+      expect(hasPermission('Pastor / Elder', 'audit:view_log')).toBe(true);
     });
   });
 
@@ -58,15 +77,15 @@ describe('Permissions & Roles Domain Module', () => {
   });
 
   describe('Privacy Rule for Individual Member Giving', () => {
-    it('allows Treasurer, Finance Secretary, Pastor / Elder, and Auditor', () => {
+    it('allows Treasurer, Pastor / Elder, and Auditor', () => {
       expect(canViewIndividualGiving('Treasurer')).toBe(true);
-      expect(canViewIndividualGiving('Finance Secretary')).toBe(true);
       expect(canViewIndividualGiving('Pastor / Elder')).toBe(true);
       expect(canViewIndividualGiving('Auditor')).toBe(true);
     });
 
-    it('strictly hides individual giving from Counter, Department Head, and Admin', () => {
+    it('strictly hides individual giving from Counter, Finance Secretary, Department Head, and Admin', () => {
       expect(canViewIndividualGiving('Counter')).toBe(false);
+      expect(canViewIndividualGiving('Finance Secretary')).toBe(false);
       expect(canViewIndividualGiving('Department Head')).toBe(false);
       expect(canViewIndividualGiving('Admin')).toBe(false);
     });

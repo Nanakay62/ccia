@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useGiving } from '../../context/GivingContext.js';
 import { useToast } from '../../context/ToastContext.js';
+import { useTenant } from '../../context/TenantContext.js';
 import type {
   ServiceType,
   CashDenominationCount,
@@ -9,6 +10,7 @@ import type {
   FundAllocationLine,
   MoMoNetwork,
   CountingSheet,
+  DynamicPaymentMethod,
 } from '@church/domain';
 import {
   GHS_STANDARD_DENOMINATIONS,
@@ -64,6 +66,7 @@ export const CountingSheetView: React.FC = () => {
   const { isDemoMode } = useDemo();
   const { countingSheets, submitCountingSheet } = useGiving();
   const { showToast } = useToast();
+  const { activeOfferingCategories, subscriptionAccess, assertWritable } = useTenant();
 
   const [activeView, setActiveView] = useState<'ENTRY' | 'HISTORY'>('ENTRY');
   const [activeTab, setActiveTab] = useState<'GHS' | 'USD' | 'CHEQUES' | 'MOMO' | 'BANK_TRANSFER'>('GHS');
@@ -110,11 +113,9 @@ export const CountingSheetView: React.FC = () => {
   const [newBtRef, setNewBtRef] = useState('');
   const [newBtAmtGhs, setNewBtAmtGhs] = useState('');
 
-  // Fund Allocations
-  const [allocTitheGhs, setAllocTitheGhs] = useState<string>('');
-  const [allocOfferingGhs, setAllocOfferingGhs] = useState<string>('');
-  const [allocBuildingGhs, setAllocBuildingGhs] = useState<string>('');
-  const [allocMissionsGhs, setAllocMissionsGhs] = useState<string>('');
+  // Dynamic Offering Category Allocations & Payment Channel Split (replaces hardcoded offering columns)
+  const [categoryAmounts, setCategoryAmounts] = useState<Record<string, string>>({});
+  const [categoryPaymentMethods, setCategoryPaymentMethods] = useState<Record<string, DynamicPaymentMethod>>({});
 
   // Counters Management
   const [countersRoster, setCountersRoster] = useState<CounterOption[]>(() => {
@@ -300,7 +301,7 @@ export const CountingSheetView: React.FC = () => {
       setAutosaveTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
     }, 400);
     return () => clearTimeout(timer);
-  }, [ghsCounts, usdCounts, cheques, momoList, bankTransfers, allocTitheGhs, allocOfferingGhs, allocBuildingGhs, allocMissionsGhs]);
+  }, [ghsCounts, usdCounts, cheques, momoList, bankTransfers, categoryAmounts, categoryPaymentMethods]);
 
   const usdRate = '15.5000';
 
@@ -332,13 +333,14 @@ export const CountingSheetView: React.FC = () => {
     totalMomoGhsPesewas +
     totalBankTransfersPesewas;
 
-  // Live Allocation Totals
-  const tGhs = BigInt(Math.round((parseFloat(allocTitheGhs) || 0) * 100));
-  const oGhs = BigInt(Math.round((parseFloat(allocOfferingGhs) || 0) * 100));
-  const bGhs = BigInt(Math.round((parseFloat(allocBuildingGhs) || 0) * 100));
-  const mGhs = BigInt(Math.round((parseFloat(allocMissionsGhs) || 0) * 100));
+  // Live Dynamic Allocation Totals across active church offering_categories
+  const categoryPesewasMap = activeOfferingCategories.reduce<Record<string, bigint>>((acc, cat) => {
+    const raw = categoryAmounts[cat.id] || '';
+    acc[cat.id] = BigInt(Math.round((parseFloat(raw) || 0) * 100));
+    return acc;
+  }, {});
 
-  const totalAllocatedPesewas = tGhs + oGhs + bGhs + mGhs;
+  const totalAllocatedPesewas = Object.values(categoryPesewasMap).reduce((sum, v) => sum + v, 0n);
   const allocationDifference = grandTotalGhsPesewas - totalAllocatedPesewas;
 
   // Handlers
@@ -397,24 +399,44 @@ export const CountingSheetView: React.FC = () => {
   };
 
   const handleAutoAllocate = () => {
-    const half = grandTotalGhsPesewas / 2n;
-    const remainder = grandTotalGhsPesewas - half;
-    setAllocTitheGhs((Number(half) / 100).toFixed(2));
-    setAllocOfferingGhs((Number(remainder) / 100).toFixed(2));
-    setAllocBuildingGhs('0.00');
-    setAllocMissionsGhs('0.00');
+    if (activeOfferingCategories.length === 0) return;
+    const next: Record<string, string> = {};
+    for (const cat of activeOfferingCategories) {
+      next[cat.id] = '0.00';
+    }
+    if (activeOfferingCategories.length === 1) {
+      next[activeOfferingCategories[0]!.id] = (Number(grandTotalGhsPesewas) / 100).toFixed(2);
+    } else {
+      const half = grandTotalGhsPesewas / 2n;
+      const remainder = grandTotalGhsPesewas - half;
+      next[activeOfferingCategories[0]!.id] = (Number(half) / 100).toFixed(2);
+      next[activeOfferingCategories[1]!.id] = (Number(remainder) / 100).toFixed(2);
+    }
+    setCategoryAmounts(next);
   };
 
   const handleAutoBalanceRemainder = () => {
-    if (allocationDifference <= 0n) return;
-    const currentOffering = parseFloat(allocOfferingGhs) || 0;
+    if (allocationDifference <= 0n || activeOfferingCategories.length === 0) return;
+    const targetCat =
+      activeOfferingCategories.find((c) => c.name.toLowerCase().includes('general')) ||
+      activeOfferingCategories[0]!;
+    const currentVal = parseFloat(categoryAmounts[targetCat.id] || '0') || 0;
     const remainderGhs = Number(allocationDifference) / 100;
-    setAllocOfferingGhs((currentOffering + remainderGhs).toFixed(2));
+    setCategoryAmounts((prev) => ({
+      ...prev,
+      [targetCat.id]: (currentVal + remainderGhs).toFixed(2),
+    }));
   };
 
   // Submit and Post Counting Sheet Handler
   const handleSubmitSheet = () => {
     setErrorMessage(null);
+    try {
+      assertWritable('Post counting sheet');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Subscription expired.');
+      return;
+    }
 
     const c1Clean = counter1Name.trim().toLowerCase();
     const c2Clean = counter2Name.trim().toLowerCase();
@@ -438,12 +460,25 @@ export const CountingSheetView: React.FC = () => {
       return;
     }
 
-    const allocations: FundAllocationLine[] = [
-      { fundId: 'fund-gen', fundName: 'General Fund', category: 'Tithe' as const, amountPesewas: tGhs, currency: 'GHS' as const },
-      { fundId: 'fund-gen', fundName: 'General Fund', category: 'General Offering' as const, amountPesewas: oGhs, currency: 'GHS' as const },
-      { fundId: 'fund-bld', fundName: 'Building Fund', category: 'Building Pledge' as const, amountPesewas: bGhs, currency: 'GHS' as const },
-      { fundId: 'fund-mis', fundName: 'Missions & Outreach', category: 'Special Offering' as const, amountPesewas: mGhs, currency: 'GHS' as const },
-    ].filter((a) => a.amountPesewas > 0n);
+    const allocations: FundAllocationLine[] = activeOfferingCategories
+      .map((cat) => {
+        const amt = categoryPesewasMap[cat.id] || 0n;
+        const fundId = cat.linkedFundId || (cat.isRestricted ? 'fund-bld' : 'fund-gen');
+        const fundName = cat.isRestricted ? `${cat.name} (Restricted)` : 'General Fund';
+        return {
+          fundId,
+          fundName,
+          category: cat.name,
+          offeringCategoryId: cat.id,
+          accountId: cat.linkedAccountId,
+          isRestricted: cat.isRestricted,
+          hqRemittancePercent: cat.hqRemittancePercent,
+          paymentMethod: categoryPaymentMethods[cat.id] || 'cash',
+          amountPesewas: amt,
+          currency: 'GHS' as const,
+        };
+      })
+      .filter((a) => a.amountPesewas > 0n);
 
     // Merge bank transfers into cheques with a distinct chequeNumber prefix so they post to Account 1030
     const consolidatedCheques: ChequeRecord[] = [
@@ -516,10 +551,8 @@ export const CountingSheetView: React.FC = () => {
     setCheques([]);
     setMomoList([]);
     setBankTransfers([]);
-    setAllocTitheGhs('');
-    setAllocOfferingGhs('');
-    setAllocBuildingGhs('');
-    setAllocMissionsGhs('');
+    setCategoryAmounts({});
+    setCategoryPaymentMethods({});
     setGhsCounts({ 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0, 0.5: 0, 0.2: 0, 0.1: 0 });
     setUsdCounts({ 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 });
     setErrorMessage(null);
@@ -1347,74 +1380,79 @@ export const CountingSheetView: React.FC = () => {
               </div>
 
               <div className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <label className="text-slate-600 dark:text-slate-400">Tithes (GEN)</label>
-                  {postedSheet ? (
-                    <span className="tabular-nums font-medium text-slate-900 dark:text-white">
-                      {allocTitheGhs && parseFloat(allocTitheGhs) > 0 ? `GH₵ ${(Number(tGhs) / 100).toFixed(2)}` : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={allocTitheGhs}
-                      onChange={(e) => setAllocTitheGhs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-28 px-2 py-1 text-right text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 tabular-nums"
-                    />
-                  )}
-                </div>
-                <div className="flex items-center justify-between">
-                  <label className="text-slate-600 dark:text-slate-400">General offerings (GEN)</label>
-                  {postedSheet ? (
-                    <span className="tabular-nums font-medium text-slate-900 dark:text-white">
-                      {allocOfferingGhs && parseFloat(allocOfferingGhs) > 0 ? `GH₵ ${(Number(oGhs) / 100).toFixed(2)}` : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={allocOfferingGhs}
-                      onChange={(e) => setAllocOfferingGhs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-28 px-2 py-1 text-right text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 tabular-nums"
-                    />
-                  )}
-                </div>
-                <div className="flex items-center justify-between">
-                  <label className="text-slate-600 dark:text-slate-400">Building project (BLD)</label>
-                  {postedSheet ? (
-                    <span className="tabular-nums font-medium text-slate-900 dark:text-white">
-                      {allocBuildingGhs && parseFloat(allocBuildingGhs) > 0 ? `GH₵ ${(Number(bGhs) / 100).toFixed(2)}` : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={allocBuildingGhs}
-                      onChange={(e) => setAllocBuildingGhs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-28 px-2 py-1 text-right text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 tabular-nums"
-                    />
-                  )}
-                </div>
-                <div className="flex items-center justify-between">
-                  <label className="text-slate-600 dark:text-slate-400">Missions &amp; outreach (MIS)</label>
-                  {postedSheet ? (
-                    <span className="tabular-nums font-medium text-slate-900 dark:text-white">
-                      {allocMissionsGhs && parseFloat(allocMissionsGhs) > 0 ? `GH₵ ${(Number(mGhs) / 100).toFixed(2)}` : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={allocMissionsGhs}
-                      onChange={(e) => setAllocMissionsGhs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-28 px-2 py-1 text-right text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 tabular-nums"
-                    />
-                  )}
-                </div>
+                {activeOfferingCategories.length === 0 ? (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    No active offering categories configured. Add offering streams in Offerings or Settings.
+                  </p>
+                ) : (
+                  activeOfferingCategories.map((cat) => {
+                    const rawVal = categoryAmounts[cat.id] || '';
+                    const amtPesewas = categoryPesewasMap[cat.id] || 0n;
+                    const methodVal = categoryPaymentMethods[cat.id] || 'cash';
+                    return (
+                      <div key={cat.id} className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <label className="text-slate-700 dark:text-slate-300 font-medium truncate">
+                              {cat.name}
+                            </label>
+                            {cat.isRestricted && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                Restricted
+                              </span>
+                            )}
+                            {cat.hqRemittancePercent > 0 && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-medium rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
+                                {cat.hqRemittancePercent}% HQ
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {postedSheet ? (
+                          <span className="tabular-nums font-medium text-slate-900 dark:text-white">
+                            {rawVal && parseFloat(rawVal) > 0
+                              ? `GH₵ ${(Number(amtPesewas) / 100).toFixed(2)} (${methodVal})`
+                              : '—'}
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <select
+                              aria-label={`${cat.name} channel`}
+                              value={methodVal}
+                              onChange={(e) =>
+                                setCategoryPaymentMethods((prev) => ({
+                                  ...prev,
+                                  [cat.id]: e.target.value as DynamicPaymentMethod,
+                                }))
+                              }
+                              className="px-1.5 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                            >
+                              <option value="cash">Cash</option>
+                              <option value="momo">MoMo</option>
+                              <option value="bank_transfer">Bank</option>
+                              <option value="cheque">Cheque</option>
+                            </select>
+                            <input
+                              type="number"
+                              step="0.01"
+                              aria-label={`${cat.name} amount`}
+                              value={rawVal}
+                              disabled={!subscriptionAccess.canWrite}
+                              onChange={(e) =>
+                                setCategoryAmounts((prev) => ({
+                                  ...prev,
+                                  [cat.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="0.00"
+                              className="w-24 px-2 py-1 text-right text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900 tabular-nums"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
 
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-xs">
                   <span className="text-slate-500">Total allocated</span>
@@ -1947,10 +1985,12 @@ export const CountingSheetView: React.FC = () => {
                       <td className="py-1 px-2 pl-4 text-slate-600 dark:text-slate-400 font-mono text-[11px]">
                         {alloc.category === 'Tithe'
                           ? '4010 Tithes (General Fund)'
+                          : alloc.category === 'Seed Faith'
+                          ? '4025 Seed Faith Offerings (General Fund)'
                           : alloc.category === 'Building Pledge'
-                          ? '4030 Building Pledge (Building Fund)'
+                          ? '4040 Pledge Payments (Building Fund)'
                           : alloc.category === 'Special Offering'
-                          ? '4040 Missions & Outreach'
+                          ? '4030 Special Offerings (Missions & Outreach)'
                           : '4020 General Offerings (General Fund)'}
                       </td>
                       <td className="py-1 px-2 text-right text-slate-400">—</td>

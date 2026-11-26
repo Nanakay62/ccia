@@ -161,16 +161,15 @@ describe('Phase 6: Audit Trail, Anti-Tampering & Backup Verification', () => {
     expect(viewChecksBtn).toBeDefined();
   });
 
-  it('displays Daily Security Summary Card on Dashboard Overview', async () => {
+  it('does not display the Daily Security Summary Card on Dashboard Overview', async () => {
     render(
       <TestWrapper>
         <DashboardOverview onNavigate={() => {}} />
       </TestWrapper>
     );
 
-    expect(screen.getByText(/Security & Anti-Tampering Health/i)).toBeDefined();
-    expect(screen.getByText(/100% Intact \(SHA-256\)/i)).toBeDefined();
-    expect(screen.getByRole('button', { name: /Open Security events/i })).toBeDefined();
+    expect(screen.queryByText(/Security & Anti-Tampering Health/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Open Security events/i })).toBeNull();
   });
 
   it('prompts for official purpose when exporting confidential giving data', async () => {
@@ -187,6 +186,7 @@ describe('Phase 6: Audit Trail, Anti-Tampering & Backup Verification', () => {
     // Modal opens asking for purpose
     expect(screen.getByText(/Export confidential giving data/i)).toBeDefined();
     expect(screen.getByText(/Reason \/ Purpose for export/i)).toBeDefined();
+    expect(screen.getByRole('button', { name: /Download Excel/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /Download CSV/i })).toBeDefined();
   });
 });

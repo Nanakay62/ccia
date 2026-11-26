@@ -15,6 +15,7 @@ import {
 import { useAuth } from './AuthContext.js';
 import { useLedger } from './LedgerContext.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 
 export interface SecurityEventsContextType {
   events: SecurityEvent[];
@@ -37,9 +38,6 @@ export interface SecurityEventsContextType {
   recordBackupVerification: (result: BackupSandboxVerificationResult) => void;
   dailySecuritySummary: DailySecuritySummary;
 }
-
-const STORAGE_KEY = 'church_security_events_v1';
-const BACKUP_VERIFICATION_KEY = 'church_last_backup_verification_v1';
 
 const INITIAL_SEED_EVENTS: SecurityEvent[] = [
   {
@@ -100,43 +98,70 @@ const SecurityEventsContext = createContext<SecurityEventsContextType | undefine
 export const SecurityEventsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
   const { entries } = useLedger();
+  const activeChurchId = currentUser.churchId || currentUser.branchId || '00000000-0000-0000-0000-000000000001';
+  const isDefaultChurch = isDefaultTenant(activeChurchId);
+  const loadedChurchRef = React.useRef(activeChurchId);
 
-  // Load persistent security events
-  const [events, setEvents] = useState<SecurityEvent[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        return JSON.parse(stored);
-      }
-    } catch {}
-    return INITIAL_SEED_EVENTS;
-  });
+  // Load persistent security events scoped per tenant
+  const [events, setEvents] = useState<SecurityEvent[]>(() =>
+    loadFromStore('security_events', false, isDefaultChurch ? INITIAL_SEED_EVENTS : [], activeChurchId)
+  );
 
-  // Save persistent security events
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
-    } catch {}
-  }, [events]);
-
-  // Load last backup verification state
+  // Load last backup verification state scoped per tenant
   const [lastBackupVerification, setLastBackupVerification] = useState<{
     testedAt: string;
     isValid: boolean;
     summary: string;
     entriesCount: number;
-  } | null>(() => {
-    try {
-      const stored = localStorage.getItem(BACKUP_VERIFICATION_KEY);
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return {
-      testedAt: '2026-11-04T09:15:00Z',
-      isValid: true,
-      summary: 'Sandbox dry-run test completed. 142 entries verified intact with zero corruption.',
-      entriesCount: 142,
-    };
-  });
+  } | null>(() =>
+    loadFromStore(
+      'last_backup_verification',
+      false,
+      isDefaultChurch
+        ? {
+            testedAt: '2026-11-04T09:15:00Z',
+            isValid: true,
+            summary: 'Sandbox dry-run test completed. 142 entries verified intact with zero corruption.',
+            entriesCount: 142,
+          }
+        : null,
+      activeChurchId
+    )
+  );
+
+  // Reload security events on tenant change
+  useEffect(() => {
+    loadedChurchRef.current = activeChurchId;
+    setEvents(
+      loadFromStore('security_events', false, isDefaultChurch ? INITIAL_SEED_EVENTS : [], activeChurchId)
+    );
+    setLastBackupVerification(
+      loadFromStore<{
+        testedAt: string;
+        isValid: boolean;
+        summary: string;
+        entriesCount: number;
+      } | null>(
+        'last_backup_verification',
+        false,
+        isDefaultChurch
+          ? {
+              testedAt: '2026-11-04T09:15:00Z',
+              isValid: true,
+              summary: 'Sandbox dry-run test completed. 142 entries verified intact with zero corruption.',
+              entriesCount: 142,
+            }
+          : null,
+        activeChurchId
+      )
+    );
+  }, [activeChurchId, isDefaultChurch]);
+
+  // Save persistent security events scoped per tenant
+  useEffect(() => {
+    if (loadedChurchRef.current !== activeChurchId) return;
+    saveToStore('security_events', false, events, activeChurchId);
+  }, [events, activeChurchId]);
 
   // Dynamic hash chain verification state
   const [hashChainResult, setHashChainResult] = useState<HashChainVerificationResult>(() => {
@@ -245,9 +270,7 @@ export const SecurityEventsProvider: React.FC<{ children: React.ReactNode }> = (
         entriesCount: result.entriesCount,
       };
       setLastBackupVerification(record);
-      try {
-        localStorage.setItem(BACKUP_VERIFICATION_KEY, JSON.stringify(record));
-      } catch {}
+      saveToStore('last_backup_verification', false, record, activeChurchId);
 
       logSecurityEvent({
         eventType: 'BACKUP_VERIFIED',

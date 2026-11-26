@@ -22,6 +22,7 @@ describe('Phase 8: Demo Mode Dataset Verification (300 Members & 6 Months Transa
     { id: 'acct-2030', code: '2030', name: 'PAYE Tax Payable', type: 'LIABILITY', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
     { id: 'acct-4010', code: '4010', name: 'Tithes', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
     { id: 'acct-4020', code: '4020', name: 'General Offerings', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
+    { id: 'acct-4025', code: '4025', name: 'Seed Faith Offerings', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
     { id: 'acct-4030', code: '4030', name: 'Special Offerings', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
     { id: 'acct-4040', code: '4040', name: 'Building Pledges', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },
     { id: 'acct-4050', code: '4050', name: 'Welfare Offering', type: 'INCOME', normalBalance: 'CREDIT', currency: 'GHS', isActive: true },

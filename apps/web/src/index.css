@@ -48,9 +48,9 @@
   --radius: 6px;
   --radius-sm: 4px;
 
-  /* Typography Stacks (Bundled locally, offline-first) */
+  /* Typography Stacks (Humanist Sans-Serif: Source Sans 3 + Serif Headings) */
   --font-serif: 'Georgia', 'Cambria', 'Palatino Linotype', 'Times New Roman', serif;
-  --font-sans: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'Source Sans 3', 'Calibri', 'Trebuchet MS', sans-serif;
 }
 
 .dark {
@@ -97,6 +97,10 @@
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     -webkit-tap-highlight-color: transparent;
     user-select: none;
@@ -244,4 +248,101 @@ body.demo-mode-active::after {
 
 .animate-shake {
   animation: shake 0.35s ease-in-out;
+}
+
+/* ============================================================================
+   Landing Page: Subtle Floating Ledger Background & Micro-Animations
+   Animates ONLY transform and opacity for zero layout shift & smooth mobile GPU compositing
+   ============================================================================ */
+
+@keyframes floating-ledger-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) rotate(var(--fl-rot, 0deg));
+  }
+  15% {
+    opacity: var(--fl-opacity, 0.08);
+  }
+  75% {
+    opacity: var(--fl-opacity, 0.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--fl-dx, 16px), var(--fl-dy, -90px), 0) rotate(var(--fl-rot, 0deg));
+  }
+}
+
+.floating-ledger-item {
+  position: absolute;
+  will-change: transform, opacity;
+  animation-name: floating-ledger-drift;
+  animation-duration: var(--fl-dur, 26s);
+  animation-delay: var(--fl-delay, 0s);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* Fade out floating background behind the headline and right-hand card */
+.floating-ledger-mask {
+  -webkit-mask-image: radial-gradient(ellipse 52% 54% at 32% 48%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.75) 60%, rgba(0, 0, 0, 0.95) 85%, rgba(0, 0, 0, 0) 100%);
+  mask-image: radial-gradient(ellipse 52% 54% at 32% 48%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.75) 60%, rgba(0, 0, 0, 0.95) 85%, rgba(0, 0, 0, 0) 100%);
+}
+
+@keyframes hero-fade-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-hero-enter {
+  animation: hero-fade-rise 500ms ease-out both;
+}
+
+@keyframes stroke-draw {
+  from {
+    stroke-dasharray: 48;
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dasharray: 48;
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-stroke-draw path,
+.animate-stroke-draw polyline {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 0;
+  animation: stroke-draw 750ms ease-out 150ms both;
+}
+
+.reveal-section {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0);
+  transition: opacity 400ms ease-out, transform 400ms ease-out;
+}
+
+.reveal-section.reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-ledger-item,
+  .animate-hero-enter,
+  .animate-stroke-draw path,
+  .animate-stroke-draw polyline {
+    animation: none !important;
+    transform: none !important;
+  }
+  .reveal-section {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
 }

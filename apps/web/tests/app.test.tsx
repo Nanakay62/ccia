@@ -148,7 +148,7 @@ describe('Web App Shell, Core Ledger & TB Doctor', () => {
     fireEvent.click(roleButton);
 
     // Select Counter
-    const counterOption = screen.getByText(/Kwame Boateng \(Counter A\)/i);
+    const counterOption = screen.getByText(/Andrew Boafo Afari \(Counter\)/i);
     fireEvent.click(counterOption);
 
     // After switching to Counter, privacy rule should mask individual giving
@@ -200,5 +200,28 @@ describe('Web App Shell, Core Ledger & TB Doctor', () => {
     // Sandbox banner disappears and returns to default seeded members (40 members per spec 1.3)
     expect(screen.queryByText(/Demo Mode Active:/i)).toBeNull();
     expect(screen.getByText('40')).toBeDefined();
+  });
+
+  it('removes Style Guide from menu and enforces Administrator & Bishop menu boundaries', () => {
+    renderApp();
+
+    // Style Guide is removed from sidebar navigation
+    expect(screen.queryByRole('button', { name: /Style Guide/i })).toBeNull();
+
+    // Switch to Rev. Diana (Administrator / Finance Secretary) -> no Counting Sheets, Offerings, or Tithes
+    fireEvent.click(screen.getByTitle(/Click to switch test role/i));
+    fireEvent.click(screen.getByText(/Rev\. Diana \(Administrator\)/i));
+    expect(screen.queryByRole('button', { name: /Counting Sheets/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Offerings/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tithes/i })).toBeNull();
+
+    // Switch to Bishop Emmanuel Dankyi Anane (Pastor / Elder) -> no Journal & Ledger or Trial Balance
+    fireEvent.click(screen.getByTitle(/Click to switch test role/i));
+    fireEvent.click(screen.getByText(/Bishop Emmanuel Dankyi Anane/i));
+    expect(screen.queryByRole('button', { name: /Journal & Ledger/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Trial Balance/i })).toBeNull();
+    // Bishop still keeps Tithes & Reports
+    expect(screen.getByRole('button', { name: /Tithes/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: /Reports & Statements/i })).toBeDefined();
   });
 });

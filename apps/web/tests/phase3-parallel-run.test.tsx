@@ -85,6 +85,6 @@ describe('Phase 3 UI Integration: Parallel Run & Comparison (Spec Section B4)', 
     fireEvent.click(confirmBtn);
 
     // After sign-off, verify status badge indicates approval
-    expect(screen.getByText(/Approved by Kofi Mensah/i)).toBeTruthy();
+    expect(screen.getByText(/Approved by Agnes De'Graft Dickson/i)).toBeTruthy();
   });
 });

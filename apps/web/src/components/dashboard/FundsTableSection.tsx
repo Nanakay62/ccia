@@ -42,6 +42,12 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
   }
 
   const totalBalanceGhs = funds.reduce((acc, f) => acc + f.balanceGhs, 0);
+  const unrestrictedTotalGhs = funds
+    .filter((f) => f.type === 'Unrestricted')
+    .reduce((acc, f) => acc + f.balanceGhs, 0);
+  const restrictedTotalGhs = funds
+    .filter((f) => f.type === 'Restricted')
+    .reduce((acc, f) => acc + f.balanceGhs, 0);
 
   const activeFunds = funds.filter((f) => f.hasActivity || f.balanceGhs !== 0);
   const inactiveFunds = funds.filter((f) => !f.hasActivity && f.balanceGhs === 0);
@@ -49,7 +55,7 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
   return (
     <div className="bg-[var(--surface-panel)] rounded-[var(--radius)] border border-[var(--surface-border)] overflow-hidden">
       {/* Table Header Strip */}
-      <div className="px-4 py-3 border-b border-[var(--surface-border)] flex items-center justify-between">
+      <div className="px-4 py-3 border-b border-[var(--surface-border)] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-serif text-[17px] font-semibold text-[var(--text-primary)]">
             Fund Integrity & Restricted Capital Protection
@@ -58,15 +64,33 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
             Strict fund accounting quarantines restricted capital (Building, Missions) from general operating funds.
           </p>
         </div>
-        {onAddFund && (
-          <button
-            onClick={onAddFund}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] rounded-[var(--radius)] transition border border-transparent hover:border-[var(--accent)]/30"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Fund</span>
-          </button>
-        )}
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="px-3 py-1 rounded-[var(--radius)] bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs">
+            <span className="text-[var(--text-secondary)] mr-1.5">Unrestricted:</span>
+            <MoneyCell
+              amountMajor={currency === 'GHS' ? unrestrictedTotalGhs : unrestrictedTotalGhs / 15.5}
+              currency={currency}
+              className="font-semibold text-emerald-700 dark:text-emerald-300"
+            />
+          </div>
+          <div className="px-3 py-1 rounded-[var(--radius)] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs">
+            <span className="text-[var(--text-secondary)] mr-1.5">Restricted:</span>
+            <MoneyCell
+              amountMajor={currency === 'GHS' ? restrictedTotalGhs : restrictedTotalGhs / 15.5}
+              currency={currency}
+              className="font-semibold text-amber-700 dark:text-amber-300"
+            />
+          </div>
+          {onAddFund && (
+            <button
+              onClick={onAddFund}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] rounded-[var(--radius)] transition border border-transparent hover:border-[var(--accent)]/30"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Fund</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Responsive Table */}

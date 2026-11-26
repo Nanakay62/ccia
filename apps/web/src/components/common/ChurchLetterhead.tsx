@@ -13,6 +13,7 @@ import React from 'react';
 import { defaultChurchSettings } from '../../config/churchSettings.js';
 import { Landmark, ShieldAlert } from 'lucide-react';
 import { useDemo } from '../../context/DemoContext.js';
+import { useTenant } from '../../context/TenantContext.js';
 
 interface ChurchLetterheadProps {
   documentTitle: string;
@@ -34,12 +35,17 @@ export const ChurchLetterhead: React.FC<ChurchLetterheadProps> = ({
   periodText,
   currency = 'GHS',
   isDraft = false,
-  churchName = defaultChurchSettings.churchName,
+  churchName,
   branchName = defaultChurchSettings.branchName,
-  address = defaultChurchSettings.address,
+  address,
   className = '',
 }) => {
   const { isDemoMode } = useDemo();
+  const { activeChurch, cachedLogoDataUrl } = useTenant();
+  const effectiveChurchName = churchName || activeChurch.name || defaultChurchSettings.churchName;
+  const effectiveAddress =
+    address || activeChurch.reportHeaderText || activeChurch.address || defaultChurchSettings.address;
+  const effectiveLogo = cachedLogoDataUrl || activeChurch.logoUrl || defaultChurchSettings.logoUrl;
 
   return (
     <div className={`relative border-b-2 border-[var(--text-primary)] pb-4 space-y-3 ${className}`}>
@@ -58,10 +64,10 @@ export const ChurchLetterhead: React.FC<ChurchLetterheadProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         {/* Left: Church Identity & Legal Contacts */}
         <div className="flex items-start gap-3.5">
-          {defaultChurchSettings.logoUrl ? (
+          {effectiveLogo ? (
             <img
-              src={defaultChurchSettings.logoUrl}
-              alt={churchName}
+              src={effectiveLogo}
+              alt={effectiveChurchName}
               className="w-12 h-12 object-contain rounded shrink-0 print:w-12 print:h-12"
             />
           ) : (
@@ -72,14 +78,14 @@ export const ChurchLetterhead: React.FC<ChurchLetterheadProps> = ({
 
           <div className="space-y-0.5">
             <h1 className="font-serif text-[18px] sm:text-[20px] font-bold text-[var(--text-primary)] tracking-tight leading-snug print:text-black">
-              {churchName}
+              {effectiveChurchName}
             </h1>
             <p className="text-[13px] font-semibold text-[var(--text-secondary)] print:text-slate-800">
               {branchName} {isDemoMode && <span className="font-normal text-xs text-amber-700 dark:text-amber-400 ml-1.5">(Sample Letterhead)</span>}
             </p>
-            {address && (
+            {effectiveAddress && (
               <p className="text-[11px] text-[var(--text-muted)] print:text-slate-600">
-                {isDemoMode ? 'Sample Physical Address · Demo Mode' : address}
+                {isDemoMode ? 'Sample Physical Address · Demo Mode' : effectiveAddress}
               </p>
             )}
             {(defaultChurchSettings.phone || defaultChurchSettings.email) && (
@@ -155,7 +161,7 @@ export const ChurchLetterhead: React.FC<ChurchLetterheadProps> = ({
       {/* Demo Sandbox Alert if in Demo Mode */}
       {isDemoMode && (
         <div className="mt-1 py-0.5 px-2.5 rounded bg-black/5 text-[10.5px] font-semibold text-[var(--text-secondary)] flex items-center justify-between print:text-black">
-          <span>DEMO MODE — NOT AN OFFICIAL RECORD ({churchName.toUpperCase()})</span>
+          <span>DEMO MODE — NOT AN OFFICIAL RECORD ({effectiveChurchName.toUpperCase()})</span>
           <span className="font-mono text-[10px]">SAMPLE ONLY</span>
         </div>
       )}

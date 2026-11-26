@@ -211,6 +211,71 @@ export const TrialBalanceView: React.FC<Props> = ({
       };
     });
 
+    // Guard against silently dropping journal lines that reference an unmapped accountId
+    const knownAccountIds = new Set(accounts.map((a) => a.id));
+    const unmappedAccountIds = Array.from(
+      new Set([...drMap.keys(), ...crMap.keys()].filter((id) => !knownAccountIds.has(id)))
+    );
+
+    if (unmappedAccountIds.length > 0) {
+      let subDr = 0n;
+      let subCr = 0n;
+      let subCloseDr = 0n;
+      let subCloseCr = 0n;
+
+      const unmappedRows: AccountRowData[] = unmappedAccountIds.map((accountId) => {
+        const mDr = drMap.get(accountId) ?? 0n;
+        const mCr = crMap.get(accountId) ?? 0n;
+        const net = mDr - mCr;
+        const cDr = net >= 0n ? net : 0n;
+        const cCr = net < 0n ? -net : 0n;
+        const usdCents = originalUsdMap.get(accountId) ?? 0n;
+        const hasActivity = mDr > 0n || mCr > 0n;
+
+        if (hasActivity) activeCounter++;
+        else inactiveCounter++;
+
+        subDr += mDr;
+        subCr += mCr;
+        subCloseDr += cDr;
+        subCloseCr += cCr;
+
+        return {
+          account: {
+            id: accountId,
+            branchId: accounts[0]?.branchId ?? '',
+            code: accountId.replace(/^acct-/, '') || 'UNMAPPED',
+            name: `Unmapped Account (${accountId})`,
+            type: 'Asset',
+            currency: 'GHS',
+            isBankOrCash: false,
+            isActive: false,
+          },
+          movementDr: mDr,
+          movementCr: mCr,
+          closingDr: cDr,
+          closingCr: cCr,
+          originalUsdCents: usdCents,
+          hasActivity,
+        };
+      });
+
+      grandMovementDr += subDr;
+      grandMovementCr += subCr;
+      grandClosingDr += subCloseDr;
+      grandClosingCr += subCloseCr;
+
+      computedGroups.push({
+        id: 'unmapped',
+        title: 'Unmapped accounts',
+        accounts: unmappedRows,
+        subtotalMovementDr: subDr,
+        subtotalMovementCr: subCr,
+        subtotalClosingDr: subCloseDr,
+        subtotalClosingCr: subCloseCr,
+      });
+    }
+
     const diff = grandClosingDr - grandClosingCr;
 
     return {
@@ -488,7 +553,7 @@ export const TrialBalanceView: React.FC<Props> = ({
               <strong className="font-semibold text-[var(--text-primary)] tabular-nums">
                 {formatMoneyAmount(grandTotals.closingCr)}
               </strong>
-              . Checked 2 min ago.
+              . Verified live.
             </span>
           </div>
         ) : (
@@ -496,7 +561,11 @@ export const TrialBalanceView: React.FC<Props> = ({
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
               <span>
-                Out of balance by GHS {formatMoneyAmount(grandTotals.difference > 0n ? grandTotals.difference : -grandTotals.difference)}
+                Out of balance by GHS{' '}
+                {formatMoneyAmount(grandTotals.difference > 0n ? grandTotals.difference : -grandTotals.difference)}
+                {selectedFundId !== 'ALL'
+                  ? ` in ${funds.find((f) => f.id === selectedFundId)?.name ?? selectedFundId} (fund-level imbalance)`
+                  : ''}
               </span>
             </div>
             {onNavigateToDoctor && (

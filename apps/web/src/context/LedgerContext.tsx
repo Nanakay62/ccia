@@ -8,6 +8,7 @@ import type {
   JournalEntry,
   TrialBalanceReport,
   DoctorReport,
+  DoctorDiagnosticInput,
   FinancialYear,
   ImportBatchRecord,
   RoleTrainingRecord,
@@ -49,7 +50,8 @@ import {
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
 import { useDemo } from './DemoContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { useTenant } from './TenantContext.js';
+import { DEFAULT_CHURCH_ID, loadFromStore, saveToStore } from '../utils/database.js';
 
 export const INITIAL_ACCOUNTS: Account[] = [
   { id: 'acct-1010', branchId: '00000000-0000-0000-0000-000000000001', code: '1010', name: 'Cash on Hand (GHS)', type: 'Asset', currency: 'GHS', isBankOrCash: true, isActive: true },
@@ -58,6 +60,7 @@ export const INITIAL_ACCOUNTS: Account[] = [
   { id: 'acct-1030', branchId: '00000000-0000-0000-0000-000000000001', code: '1030', name: 'Bank Account (GHS)', type: 'Asset', currency: 'GHS', isBankOrCash: true, isActive: true },
   { id: 'acct-1040', branchId: '00000000-0000-0000-0000-000000000001', code: '1040', name: 'Bank Account (USD)', type: 'Asset', currency: 'USD', isBankOrCash: true, isActive: true },
   { id: 'acct-1050', branchId: '00000000-0000-0000-0000-000000000001', code: '1050', name: 'Mobile Money (MoMo) Wallet', type: 'Asset', currency: 'GHS', isBankOrCash: true, isActive: true },
+  { id: 'acct-1060', branchId: '00000000-0000-0000-0000-000000000001', code: '1060', name: 'Petty Cash (Imprest)', type: 'Asset', currency: 'GHS', isBankOrCash: true, isActive: true },
   { id: 'acct-1500', branchId: '00000000-0000-0000-0000-000000000001', code: '1500', name: 'Freehold Land', type: 'Asset', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-1510', branchId: '00000000-0000-0000-0000-000000000001', code: '1510', name: 'Church Buildings', type: 'Asset', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-1511', branchId: '00000000-0000-0000-0000-000000000001', code: '1511', name: 'Accumulated Depreciation: Buildings', type: 'Asset', currency: 'GHS', isBankOrCash: false, isActive: true },
@@ -85,6 +88,7 @@ export const INITIAL_ACCOUNTS: Account[] = [
   { id: 'acct-3020', branchId: '00000000-0000-0000-0000-000000000001', code: '3020', name: 'Restricted Fund Balance', type: 'Equity', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-4010', branchId: '00000000-0000-0000-0000-000000000001', code: '4010', name: 'Tithes', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-4020', branchId: '00000000-0000-0000-0000-000000000001', code: '4020', name: 'General Offerings', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
+  { id: 'acct-4025', branchId: '00000000-0000-0000-0000-000000000001', code: '4025', name: 'Seed Faith Offerings', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-4030', branchId: '00000000-0000-0000-0000-000000000001', code: '4030', name: 'Special Offerings', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-4040', branchId: '00000000-0000-0000-0000-000000000001', code: '4040', name: 'Pledge Payments', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
   { id: 'acct-4050', branchId: '00000000-0000-0000-0000-000000000001', code: '4050', name: 'Welfare Offering', type: 'Income', currency: 'GHS', isBankOrCash: false, isActive: true },
@@ -491,7 +495,12 @@ interface LedgerContextType {
   signOffParallelRunMonthAction: (periodId: string, treasurerName: string) => ParallelRunMonthSummary;
   parallelRunOverall: ParallelRunOverallReport;
   reverseEntry: (originalId: string, reason: string) => JournalEntry;
-  runDoctor: () => DoctorReport;
+  runDoctor: (
+    options?: Pick<
+      DoctorDiagnosticInput,
+      'subledgerChecks' | 'serverComparison' | 'orphanedLines' | 'emptyHeaders'
+    >
+  ) => DoctorReport;
   simulateCorruption: (type: 'sign_flip' | 'digit_transposition' | 'sync_gap' | 'unbalanced') => void;
   resetLedger: () => void;
 
@@ -526,83 +535,113 @@ const LedgerContext = createContext<LedgerContextType | undefined>(undefined);
 export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
   const { isDemoMode, demoDataset, demoResetKey, markDemoChanged } = useDemo();
+  const { assertWritable } = useTenant();
+  const activeChurchId = currentUser.churchId || currentUser.branchId || DEFAULT_CHURCH_ID;
+  const useSeedFallback = isDemoMode || activeChurchId === DEFAULT_CHURCH_ID;
+
   const [accounts] = useState<Account[]>(INITIAL_ACCOUNTS);
   const [funds] = useState<Fund[]>(INITIAL_FUNDS);
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>(() =>
-    loadFromStore('financial_years', isDemoMode, INITIAL_FINANCIAL_YEARS)
+    loadFromStore('financial_years', isDemoMode, INITIAL_FINANCIAL_YEARS, activeChurchId)
   );
   const [selectedFinancialYearId, setSelectedFinancialYearId] = useState<string>('fy-2026');
   const [showComparatives, setShowComparatives] = useState<boolean>(false);
   const [periods, setPeriods] = useState<AccountingPeriod[]>(() =>
-    loadFromStore('periods', isDemoMode, INITIAL_PERIODS)
+    loadFromStore('periods', isDemoMode, INITIAL_PERIODS, activeChurchId)
   );
   const [exchangeRates] = useState<ExchangeRate[]>(INITIAL_EXCHANGE_RATES);
   const [openingBalanceBatch, setOpeningBalanceBatch] = useState<OpeningBalanceCommittedBatch | null>(() =>
-    loadFromStore('opening_balance_batch', isDemoMode, {
-      batchNumber: 'IMP-OB-0001',
-      cutOverDate: '2026-01-01',
-      entryCount: 3,
-      totalDebitGhs: 43500000n,
-      totalCreditGhs: 43500000n,
-      treasurerSignedBy: 'Kofi Mensah (Treasurer)',
-      pastorApprovedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
-      committedAt: '2026-10-25T10:00:00Z',
-    })
+    loadFromStore(
+      'opening_balance_batch',
+      isDemoMode,
+      useSeedFallback
+        ? {
+            batchNumber: 'IMP-OB-0001',
+            cutOverDate: '2026-01-01',
+            entryCount: 3,
+            totalDebitGhs: 43500000n,
+            totalCreditGhs: 43500000n,
+            treasurerSignedBy: 'Kofi Mensah (Treasurer)',
+            pastorApprovedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
+            committedAt: '2026-10-25T10:00:00Z',
+          }
+        : null,
+      activeChurchId
+    )
   );
   const [importBatches, setImportBatches] = useState<ImportBatchRecord[]>(() =>
-    loadFromStore('import_batches', isDemoMode, INITIAL_IMPORT_BATCHES)
+    loadFromStore('import_batches', isDemoMode, useSeedFallback ? INITIAL_IMPORT_BATCHES : [], activeChurchId)
   );
   const [roleTrainings, setRoleTrainings] = useState<RoleTrainingRecord[]>(() =>
-    loadFromStore('role_trainings', isDemoMode, INITIAL_ROLE_TRAININGS)
+    loadFromStore('role_trainings', isDemoMode, useSeedFallback ? INITIAL_ROLE_TRAININGS : [], activeChurchId)
   );
   const [goLiveState, setGoLiveState] = useState<GoLiveStatusState>(() =>
-    loadFromStore('go_live_state', isDemoMode, INITIAL_GO_LIVE_STATE)
+    loadFromStore('go_live_state', isDemoMode, INITIAL_GO_LIVE_STATE, activeChurchId)
   );
   const [parallelRunData, setParallelRunData] = useState<Record<string, StoredParallelRunPeriod>>(() =>
-    loadFromStore('parallel_run_data', isDemoMode, INITIAL_PARALLEL_RUN_DATA)
+    loadFromStore('parallel_run_data', isDemoMode, useSeedFallback ? INITIAL_PARALLEL_RUN_DATA : {}, activeChurchId)
   );
 
   const [yearEndChecklistOverrides, setYearEndChecklistOverrides] = useState<YearEndOverride[]>(() =>
-    loadFromStore('year_end_overrides', isDemoMode, [])
+    loadFromStore('year_end_overrides', isDemoMode, [], activeChurchId)
   );
   const [issuedYearEndPacks, setIssuedYearEndPacks] = useState<Record<string, IssuedYearEndPack>>(() =>
-    loadFromStore('issued_year_end_packs', isDemoMode, {})
+    loadFromStore('issued_year_end_packs', isDemoMode, {}, activeChurchId)
   );
   const [latestDeltaNotice, setLatestDeltaNotice] = useState<BroughtForwardDeltaNotice | null>(() =>
-    loadFromStore('latest_delta_notice', isDemoMode, null)
+    loadFromStore('latest_delta_notice', isDemoMode, null, activeChurchId)
   );
   const [accrualEntries, setAccrualEntries] = useState<AccrualPrepaymentEntry[]>(() =>
-    loadFromStore('accrual_entries', isDemoMode, [])
+    loadFromStore('accrual_entries', isDemoMode, [], activeChurchId)
   );
 
   const [entries, setEntries] = useState<JournalEntry[]>(() =>
-    loadFromStore('entries', isDemoMode, isDemoMode ? (demoDataset.entries as JournalEntry[]) : createSeedEntries())
+    loadFromStore(
+      'entries',
+      isDemoMode,
+      isDemoMode ? (demoDataset.entries as JournalEntry[]) : useSeedFallback ? createSeedEntries() : [],
+      activeChurchId
+    )
   );
 
-  // Reload state from database partition on mode switch or demo reset (Section 5.1)
+  // Reload state from database partition on tenant switch, mode switch, or demo reset (BUG-01)
   React.useEffect(() => {
-    setEntries(
-      loadFromStore('entries', isDemoMode, isDemoMode ? (demoDataset.entries as JournalEntry[]) : createSeedEntries())
-    );
-    setFinancialYears(loadFromStore('financial_years', isDemoMode, INITIAL_FINANCIAL_YEARS));
-    setPeriods(loadFromStore('periods', isDemoMode, INITIAL_PERIODS));
+    const fallbackEntries = isDemoMode
+      ? (demoDataset.entries as JournalEntry[])
+      : useSeedFallback
+      ? createSeedEntries()
+      : [];
+    setEntries(loadFromStore('entries', isDemoMode, fallbackEntries, activeChurchId));
+    setFinancialYears(loadFromStore('financial_years', isDemoMode, INITIAL_FINANCIAL_YEARS, activeChurchId));
+    setPeriods(loadFromStore('periods', isDemoMode, INITIAL_PERIODS, activeChurchId));
     setOpeningBalanceBatch(
-      loadFromStore('opening_balance_batch', isDemoMode, {
-        batchNumber: 'IMP-OB-0001',
-        cutOverDate: '2026-01-01',
-        entryCount: 3,
-        totalDebitGhs: 43500000n,
-        totalCreditGhs: 43500000n,
-        treasurerSignedBy: 'Kofi Mensah (Treasurer)',
-        pastorApprovedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
-        committedAt: '2026-10-25T10:00:00Z',
-      })
+      loadFromStore(
+        'opening_balance_batch',
+        isDemoMode,
+        useSeedFallback
+          ? {
+              batchNumber: 'IMP-OB-0001',
+              cutOverDate: '2026-01-01',
+              entryCount: 3,
+              totalDebitGhs: 43500000n,
+              totalCreditGhs: 43500000n,
+              treasurerSignedBy: 'Kofi Mensah (Treasurer)',
+              pastorApprovedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
+              committedAt: '2026-10-25T10:00:00Z',
+            }
+          : null,
+        activeChurchId
+      )
     );
-    setImportBatches(loadFromStore('import_batches', isDemoMode, INITIAL_IMPORT_BATCHES));
-    setRoleTrainings(loadFromStore('role_trainings', isDemoMode, INITIAL_ROLE_TRAININGS));
-    setGoLiveState(loadFromStore('go_live_state', isDemoMode, INITIAL_GO_LIVE_STATE));
-    setParallelRunData(loadFromStore('parallel_run_data', isDemoMode, INITIAL_PARALLEL_RUN_DATA));
-  }, [isDemoMode, demoResetKey]);
+    setImportBatches(loadFromStore('import_batches', isDemoMode, useSeedFallback ? INITIAL_IMPORT_BATCHES : [], activeChurchId));
+    setRoleTrainings(loadFromStore('role_trainings', isDemoMode, useSeedFallback ? INITIAL_ROLE_TRAININGS : [], activeChurchId));
+    setGoLiveState(loadFromStore('go_live_state', isDemoMode, INITIAL_GO_LIVE_STATE, activeChurchId));
+    setParallelRunData(loadFromStore('parallel_run_data', isDemoMode, useSeedFallback ? INITIAL_PARALLEL_RUN_DATA : {}, activeChurchId));
+    setYearEndChecklistOverrides(loadFromStore('year_end_overrides', isDemoMode, [], activeChurchId));
+    setIssuedYearEndPacks(loadFromStore('issued_year_end_packs', isDemoMode, {}, activeChurchId));
+    setLatestDeltaNotice(loadFromStore('latest_delta_notice', isDemoMode, null, activeChurchId));
+    setAccrualEntries(loadFromStore('accrual_entries', isDemoMode, [], activeChurchId));
+  }, [isDemoMode, demoResetKey, activeChurchId, useSeedFallback, demoDataset.entries]);
 
   const selectedFinancialYear =
     financialYears.find((fy) => fy.id === selectedFinancialYearId) ?? financialYears[0]!;
@@ -652,6 +691,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updatePeriodStatus = useCallback(
     (periodId: string, nextStatus: PeriodStatus) => {
+      assertWritable('Update period status');
       setPeriods((prev) => {
         const next = prev.map((p) =>
           p.id === periodId
@@ -663,11 +703,11 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               })
             : p
         );
-        saveToStore('periods', isDemoMode, next);
+        saveToStore('periods', isDemoMode, next, activeChurchId);
         return next;
       });
     },
-    [currentUser.fullName, currentUser.role, isDemoMode]
+    [assertWritable, currentUser.fullName, currentUser.role, isDemoMode, activeChurchId]
   );
 
   const effectiveEntries = entries;
@@ -682,28 +722,30 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
 
   const addEntry = useCallback((entry: JournalEntry) => {
+    assertWritable('Post journal entry');
     setEntries((prev) => {
       const next = [entry, ...prev];
-      saveToStore('entries', isDemoMode, next);
+      saveToStore('entries', isDemoMode, next, activeChurchId);
       return next;
     });
     if (isDemoMode) {
       markDemoChanged();
     }
-  }, [isDemoMode, markDemoChanged]);
+  }, [assertWritable, isDemoMode, markDemoChanged, activeChurchId]);
 
   const addEntriesBatch = useCallback(
     (newEntries: readonly JournalEntry[]) => {
+      assertWritable('Post journal entries batch');
       setEntries((prev) => {
         const next = [...newEntries, ...prev];
-        saveToStore('entries', isDemoMode, next);
+        saveToStore('entries', isDemoMode, next, activeChurchId);
         return next;
       });
       if (isDemoMode) {
         markDemoChanged();
       }
     },
-    [isDemoMode, markDemoChanged]
+    [assertWritable, isDemoMode, markDemoChanged, activeChurchId]
   );
 
   const recordOpeningBalanceBatch = useCallback(
@@ -1062,6 +1104,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const reverseEntry = useCallback(
     (originalId: string, reason: string) => {
+      assertWritable('Reverse journal entry');
       const orig = entries.find((e) => e.id === originalId);
       if (!orig) throw new Error('Original entry not found');
 
@@ -1078,7 +1121,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setEntries((prev) => {
         const next = [reversal, ...prev];
-        saveToStore('entries', isDemoMode, next);
+        saveToStore('entries', isDemoMode, next, activeChurchId);
         return next;
       });
       if (isDemoMode) {
@@ -1086,18 +1129,27 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return reversal;
     },
-    [entries, currentUser, isDemoMode, markDemoChanged]
+    [assertWritable, entries, currentUser, isDemoMode, markDemoChanged, activeChurchId]
   );
 
-  const runDoctor = useCallback(() => {
-    return diagnoseLedger({
-      entries,
-      accounts,
-      funds,
-      periods,
-      exchangeRates,
-    });
-  }, [entries, accounts, funds, periods, exchangeRates]);
+  const runDoctor = useCallback(
+    (
+      options?: Pick<
+        DoctorDiagnosticInput,
+        'subledgerChecks' | 'serverComparison' | 'orphanedLines' | 'emptyHeaders'
+      >
+    ) => {
+      return diagnoseLedger({
+        entries,
+        accounts,
+        funds,
+        periods,
+        exchangeRates,
+        ...options,
+      });
+    },
+    [entries, accounts, funds, periods, exchangeRates]
+  );
 
   const simulateCorruption = useCallback(
     (type: 'sign_flip' | 'digit_transposition' | 'sync_gap' | 'unbalanced') => {
@@ -1208,6 +1260,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const overrideYearEndCheck = useCallback(
     (key: YearEndCheckKey, reason: string) => {
+      assertWritable('Override year-end check');
       const override: YearEndOverride = {
         checkKey: key,
         reason,
@@ -1217,11 +1270,11 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setYearEndChecklistOverrides((prev) => {
         const next = [...prev.filter((o) => o.checkKey !== key), override];
-        saveToStore('year_end_overrides', isDemoMode, next);
+        saveToStore('year_end_overrides', isDemoMode, next, activeChurchId);
         return next;
       });
     },
-    [currentUser, isDemoMode]
+    [assertWritable, currentUser, isDemoMode, activeChurchId]
   );
 
   const executeYearEndClose = useCallback(
@@ -1229,6 +1282,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pastorApproverName: string;
       auditorSignOffName?: string;
     }): YearEndCloseRunResult => {
+      assertWritable('Execute year-end close');
       const preview = generateYearEndClosingPreview({
         financialYearId: selectedFinancialYear.id,
         yearLabel: selectedFinancialYear.label,
@@ -1262,7 +1316,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setEntries((prev) => {
         const next = [...closingEntries, ...prev];
-        saveToStore('entries', isDemoMode, next);
+        saveToStore('entries', isDemoMode, next, activeChurchId);
         return next;
       });
 
@@ -1277,13 +1331,13 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }
             : fy
         );
-        saveToStore('financial_years', isDemoMode, next);
+        saveToStore('financial_years', isDemoMode, next, activeChurchId);
         return next;
       });
 
       setIssuedYearEndPacks((prev) => {
         const next = { ...prev, [selectedFinancialYear.id]: issuedPack };
-        saveToStore('issued_year_end_packs', isDemoMode, next);
+        saveToStore('issued_year_end_packs', isDemoMode, next, activeChurchId);
         return next;
       });
 
@@ -1307,11 +1361,12 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return result;
     },
-    [selectedFinancialYear, accounts, funds, entries, currentUser, isDemoMode, yearEndChecklistOverrides]
+    [assertWritable, selectedFinancialYear, accounts, funds, entries, currentUser, isDemoMode, yearEndChecklistOverrides, activeChurchId]
   );
 
   const reopenYearForAdjustment = useCallback(
     (params: { yearId: string; pastorApproverName: string; reason: string }) => {
+      assertWritable('Reopen financial year');
       const now = new Date().toISOString();
       setFinancialYears((prev) => {
         const next = prev.map((fy) =>
@@ -1326,7 +1381,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }
             : fy
         );
-        saveToStore('financial_years', isDemoMode, next);
+        saveToStore('financial_years', isDemoMode, next, activeChurchId);
         return next;
       });
 
@@ -1336,11 +1391,11 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? { ...p, status: 'OPEN' as const, isClosed: false }
             : p
         );
-        saveToStore('periods', isDemoMode, next);
+        saveToStore('periods', isDemoMode, next, activeChurchId);
         return next;
       });
     },
-    [currentUser, isDemoMode]
+    [assertWritable, currentUser, isDemoMode, activeChurchId]
   );
 
   const dismissDeltaNotice = useCallback(() => {

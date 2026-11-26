@@ -25,6 +25,7 @@ import { ToastContext } from '../../context/ToastContext.js';
 import { useModalEscape } from '../../utils/useModalEscape.js';
 import { SlideOverPanel } from '../ui/SlideOverPanel.js';
 import { defaultChurchSettings, formatMoneyAmount, formatDate } from '../../config/churchSettings.js';
+import { exportReportToExcel, generateCsv, downloadCsv } from '../../utils/exports/index.js';
 
 export const PayrollView: React.FC = () => {
   const {
@@ -238,72 +239,116 @@ export const PayrollView: React.FC = () => {
     setTaxOverrideReason('');
   };
 
-  // Export Bank payment schedule CSV
-  const handleExportBankSchedule = () => {
+  // Export Bank payment schedule (Excel or CSV)
+  const handleExportBankSchedule = async (format: 'excel' | 'csv') => {
     if (!currentRun) return;
-    const rows = [
-      ['Staff Number', 'Staff Name', 'Bank Name', 'Account Number', 'Net Pay (GHS)', 'Payment Reference'],
-      ...currentRun.items
-        .filter((it) => it.paymentMethod === 'BANK')
-        .map((it) => {
-          const s = staffMap.get(it.staffId);
-          return [
-            it.staffNumber,
-            it.fullName,
-            s?.bankName || 'GCB Bank',
-            s?.bankAccountNumber || '—',
-            (Number(it.netSalaryPesewas) / 100).toFixed(2),
-            `${currentRun.payrollNumber}-${it.staffNumber}`,
-          ];
-        }),
+    const bankItems = currentRun.items.filter((it) => it.paymentMethod === 'BANK');
+    const totalGhs = bankItems.reduce((sum, it) => sum + Number(it.netSalaryPesewas) / 100, 0);
+    const columns = [
+      { header: 'Staff Number', key: 'staffNumber', width: 14 },
+      { header: 'Staff Name', key: 'fullName', width: 26 },
+      { header: 'Bank Name', key: 'bankName', width: 24 },
+      { header: 'Account Number', key: 'accountNumber', width: 20 },
+      { header: 'Net Pay (GHS)', key: 'netPayGhs', width: 16, isCurrency: true },
+      { header: 'Payment Reference', key: 'reference', width: 22 },
     ];
+    const data = bankItems.map((it) => {
+      const s = staffMap.get(it.staffId);
+      return {
+        staffNumber: it.staffNumber,
+        fullName: it.fullName,
+        bankName: s?.bankName || 'GCB Bank',
+        accountNumber: s?.bankAccountNumber || '—',
+        netPayGhs: Number(it.netSalaryPesewas) / 100,
+        reference: `${currentRun.payrollNumber}-${it.staffNumber}`,
+      };
+    });
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' + rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Bank_Payment_Schedule_${currentRun.payrollNumber}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (format === 'excel') {
+      await exportReportToExcel({
+        filename: `Bank_Payment_Schedule_${currentRun.payrollNumber}.xlsx`,
+        sheetName: 'Bank Schedule',
+        reportTitle: `Bank Payment Schedule (${currentRun.payrollNumber})`,
+        churchName: currentUser.branchName || defaultChurchSettings.churchName,
+        branchName: currentUser.branchName || defaultChurchSettings.branchName,
+        periodText: formatDate(currentRun.payDate),
+        currency: 'GHS',
+        columns,
+        data,
+        summaryRows: [{ label: `Total Bank Payout (${bankItems.length} staff)`, value: totalGhs }],
+      });
+    } else {
+      downloadCsv(
+        `Bank_Payment_Schedule_${currentRun.payrollNumber}.csv`,
+        generateCsv(
+          columns.map((c) => c.header),
+          data.map((row) =>
+            columns.map((c) =>
+              c.isCurrency ? (row[c.key as keyof typeof row] as number).toFixed(2) : String(row[c.key as keyof typeof row] ?? '')
+            )
+          )
+        )
+      );
+    }
 
-    logPayrollAudit(`exported bank payment schedule CSV for ${currentRun.payrollNumber}`, currentRun.id);
-    showToast({ message: 'Bank payment schedule CSV exported.' });
+    logPayrollAudit(`exported bank payment schedule ${format.toUpperCase()} for ${currentRun.payrollNumber}`, currentRun.id);
+    showToast({ message: `Bank payment schedule ${format === 'excel' ? 'Excel (.xlsx)' : 'CSV'} exported.` });
   };
 
-  // Export MoMo Bulk Transfer CSV
-  const handleExportMomoBulk = () => {
+  // Export MoMo Bulk Transfer (Excel or CSV)
+  const handleExportMomoBulk = async (format: 'excel' | 'csv') => {
     if (!currentRun) return;
-    const rows = [
-      ['Staff Number', 'Staff Name', 'Network', 'MoMo Number', 'Amount (GHS)', 'Reference'],
-      ...currentRun.items
-        .filter((it) => it.paymentMethod === 'MOMO')
-        .map((it) => {
-          const s = staffMap.get(it.staffId);
-          return [
-            it.staffNumber,
-            it.fullName,
-            s?.momoNetwork || 'MTN',
-            s?.momoNumber || '—',
-            (Number(it.netSalaryPesewas) / 100).toFixed(2),
-            `${currentRun.payrollNumber}-${it.staffNumber}`,
-          ];
-        }),
+    const momoItems = currentRun.items.filter((it) => it.paymentMethod === 'MOMO');
+    const totalGhs = momoItems.reduce((sum, it) => sum + Number(it.netSalaryPesewas) / 100, 0);
+    const columns = [
+      { header: 'Staff Number', key: 'staffNumber', width: 14 },
+      { header: 'Staff Name', key: 'fullName', width: 26 },
+      { header: 'Network', key: 'network', width: 14 },
+      { header: 'MoMo Number', key: 'momoNumber', width: 18 },
+      { header: 'Amount (GHS)', key: 'amountGhs', width: 16, isCurrency: true },
+      { header: 'Reference', key: 'reference', width: 22 },
     ];
+    const data = momoItems.map((it) => {
+      const s = staffMap.get(it.staffId);
+      return {
+        staffNumber: it.staffNumber,
+        fullName: it.fullName,
+        network: s?.momoNetwork || 'MTN',
+        momoNumber: s?.momoNumber || '—',
+        amountGhs: Number(it.netSalaryPesewas) / 100,
+        reference: `${currentRun.payrollNumber}-${it.staffNumber}`,
+      };
+    });
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' + rows.map((e) => e.map((val) => `"${val}"`).join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `MoMo_Bulk_Transfer_${currentRun.payrollNumber}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (format === 'excel') {
+      await exportReportToExcel({
+        filename: `MoMo_Bulk_Transfer_${currentRun.payrollNumber}.xlsx`,
+        sheetName: 'MoMo Bulk Schedule',
+        reportTitle: `Mobile Money Payroll Schedule (${currentRun.payrollNumber})`,
+        churchName: currentUser.branchName || defaultChurchSettings.churchName,
+        branchName: currentUser.branchName || defaultChurchSettings.branchName,
+        periodText: formatDate(currentRun.payDate),
+        currency: 'GHS',
+        columns,
+        data,
+        summaryRows: [{ label: `Total MoMo Payout (${momoItems.length} staff)`, value: totalGhs }],
+      });
+    } else {
+      downloadCsv(
+        `MoMo_Bulk_Transfer_${currentRun.payrollNumber}.csv`,
+        generateCsv(
+          columns.map((c) => c.header),
+          data.map((row) =>
+            columns.map((c) =>
+              c.isCurrency ? (row[c.key as keyof typeof row] as number).toFixed(2) : String(row[c.key as keyof typeof row] ?? '')
+            )
+          )
+        )
+      );
+    }
 
-    logPayrollAudit(`exported MoMo bulk transfer CSV for ${currentRun.payrollNumber}`, currentRun.id);
-    showToast({ message: 'MoMo bulk transfer CSV exported.' });
+    logPayrollAudit(`exported MoMo bulk transfer ${format.toUpperCase()} for ${currentRun.payrollNumber}`, currentRun.id);
+    showToast({ message: `MoMo bulk transfer ${format === 'excel' ? 'Excel (.xlsx)' : 'CSV'} exported.` });
   };
 
   // Handle new staff registration
@@ -411,23 +456,41 @@ export const PayrollView: React.FC = () => {
             )}
 
             {/* Secondary Export & Add Staff Actions */}
-            <button
-              onClick={handleExportBankSchedule}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] text-[13px] font-medium transition"
-              title="Download Bank Payment Schedule CSV"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Bank schedule (CSV)</span>
-            </button>
+            <div className="inline-flex rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-panel)] overflow-hidden text-[13px] font-medium">
+              <button
+                onClick={() => void handleExportBankSchedule('excel')}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+                title="Download Bank Payment Schedule Excel (.xlsx)"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Bank (Excel)</span>
+              </button>
+              <button
+                onClick={() => void handleExportBankSchedule('csv')}
+                className="px-2.5 py-1.5 border-l border-[var(--surface-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+                title="Download Bank Payment Schedule CSV (.csv)"
+              >
+                CSV
+              </button>
+            </div>
 
-            <button
-              onClick={handleExportMomoBulk}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] text-[13px] font-medium transition"
-              title="Download MoMo Bulk Transfer CSV"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>MoMo file (CSV)</span>
-            </button>
+            <div className="inline-flex rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-panel)] overflow-hidden text-[13px] font-medium">
+              <button
+                onClick={() => void handleExportMomoBulk('excel')}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+                title="Download MoMo Bulk Transfer Excel (.xlsx)"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>MoMo (Excel)</span>
+              </button>
+              <button
+                onClick={() => void handleExportMomoBulk('csv')}
+                className="px-2.5 py-1.5 border-l border-[var(--surface-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+                title="Download MoMo Bulk Transfer CSV (.csv)"
+              >
+                CSV
+              </button>
+            </div>
 
             {canPrepare && (
               <button

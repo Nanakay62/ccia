@@ -16,18 +16,20 @@
  * - Tailored role dashboards for Treasurer, Finance Secretary, Counter, Pastor/Elder, Auditor, Dept Head, and Admin
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useContext } from 'react';
 import type { BudgetUtilization } from '@church/domain';
 import { useReports } from '../../context/ReportsContext.js';
 import { useLedger } from '../../context/LedgerContext.js';
 import { useAuth } from '../../context/AuthContext.js';
+import { useTenant } from '../../context/TenantContext.js';
+import { useDemo } from '../../context/DemoContext.js';
 import { useGiving } from '../../context/GivingContext.js';
 import { useExpenses } from '../../context/ExpensesContext.js';
 import { useSync } from '../../context/SyncContext.js';
 import { useBudget } from '../../context/BudgetContext.js';
-import { useSecurityEvents } from '../../context/SecurityEventsContext.js';
+import { ToastContext } from '../../context/ToastContext.js';
+import { isDefaultTenant } from '../../utils/database.js';
 import { canViewIndividualGiving } from '@church/domain';
-import { ShieldCheck, ShieldAlert } from 'lucide-react';
 
 import { StatementStrip, StatementItem } from '../ui/StatementStrip.js';
 import { DashboardHeader, DashboardPeriod } from './DashboardHeader.js';
@@ -53,15 +55,18 @@ interface DashboardOverviewProps {
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate }) => {
   const { currentUser } = useAuth();
+  const { activeChurchId } = useTenant();
+  const { isDemoMode } = useDemo();
+  const toastContext = useContext(ToastContext);
   const role = currentUser.role;
   const canSeeGiving = canViewIndividualGiving(role);
+  const showSeedPreview = isDemoMode || isDefaultTenant(activeChurchId);
 
-  const { incomeExpenditure, balanceSheet, fundBalance, givingSummary, pledgeStatus, auditLogReport } = useReports();
+  const { incomeExpenditure, balanceSheet, fundBalance, givingSummary, pledgeStatus, auditLogReport, setDateRange } = useReports();
   const { entries, trialBalance } = useLedger();
-  const { countingSheets } = useGiving();
+  const { countingSheets, getMaskedGivingRecords } = useGiving();
   const { requisitions, approveRequisition, rejectRequisition } = useExpenses();
   const { needsAttentionCount } = useSync();
-  const { dailySecuritySummary } = useSecurityEvents();
   const budgetContext = useBudget();
   const getUtilization = budgetContext?.getUtilization;
 
@@ -70,6 +75,29 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const [currency, setCurrency] = useState<'GHS' | 'USD'>('GHS');
   const usdRate = 15.5;
   const rateDate = '24 Oct 2026';
+
+  const handlePeriodChange = (nextPeriod: DashboardPeriod) => {
+    setPeriod(nextPeriod);
+    const anchor = new Date();
+    const y = anchor.getUTCFullYear();
+    const m = anchor.getUTCMonth();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const monthBounds = (yr: number, mo: number) => {
+      const start = `${yr}-${pad(mo + 1)}-01`;
+      const lastDay = new Date(Date.UTC(yr, mo + 1, 0)).getUTCDate();
+      return { start, end: `${yr}-${pad(mo + 1)}-${pad(lastDay)}` };
+    };
+    if (nextPeriod === 'this-month') {
+      const { start, end } = monthBounds(y, m);
+      setDateRange(start, end);
+    } else if (nextPeriod === 'last-month') {
+      const prev = new Date(Date.UTC(y, m - 1, 1));
+      const { start, end } = monthBounds(prev.getUTCFullYear(), prev.getUTCMonth());
+      setDateRange(start, end);
+    } else if (nextPeriod === 'this-year') {
+      setDateRange(`${y}-01-01`, `${y}-12-31`);
+    }
+  };
 
   // -------------------------------------------------------------------------
   // 1. Compute Statement Strip Items
@@ -81,41 +109,43 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   }, [balanceSheet.currentAssets]);
 
   const statementItems: StatementItem[] = useMemo(() => {
+    const hasSeedMetrics = showSeedPreview && incomeExpenditure.totalIncomePesewas > 0n;
     return [
       {
         id: 'giving-income',
         label: 'Total Giving & Income',
         ghsPesewas: incomeExpenditure.totalIncomePesewas,
-        changeText: '+12.4%',
-        changeType: 'positive',
-        subtext: 'vs last month',
+        changeText: hasSeedMetrics ? '+12.4%' : '—',
+        changeType: hasSeedMetrics ? 'positive' : 'neutral',
+        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
       },
       {
         id: 'expenditure',
         label: 'Total expenditure',
         ghsPesewas: incomeExpenditure.totalExpensePesewas,
-        changeText: '-3.8%',
-        changeType: 'negative',
-        subtext: 'vs last month',
+        changeText: hasSeedMetrics ? '-3.8%' : '—',
+        changeType: hasSeedMetrics ? 'negative' : 'neutral',
+        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
       },
       {
         id: 'net-surplus',
         label: 'Net surplus',
         ghsPesewas: incomeExpenditure.netSurplusDeficitPesewas,
-        changeText: '+18.2%',
-        changeType: 'positive',
-        subtext: 'vs last month',
+        changeText: hasSeedMetrics ? '+18.2%' : '—',
+        changeType: hasSeedMetrics ? 'positive' : 'neutral',
+        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
       },
       {
         id: 'cash-bank',
         label: 'Liquid Cash & Bank',
         ghsPesewas: cashAndBankPesewas,
-        changeText: '+5.1%',
+        changeText: hasSeedMetrics ? '+5.1%' : '—',
         changeType: 'neutral',
-        subtext: 'healthy liquidity',
+        subtext: cashAndBankPesewas > 0n ? 'healthy liquidity' : 'no cash balances yet',
       },
     ];
   }, [
+    showSeedPreview,
     incomeExpenditure.totalIncomePesewas,
     incomeExpenditure.totalExpensePesewas,
     incomeExpenditure.netSurplusDeficitPesewas,
@@ -218,13 +248,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       }));
     }
 
+    if (!isDemoMode) return [];
+
     return [
       { category: 'Tithes', count: 18, amountGhs: 12500, percentage: 55.6 },
       { category: 'Sunday Offerings', count: 24, amountGhs: 5400, percentage: 24.0 },
       { category: 'Special Thanksgiving', count: 6, amountGhs: 3200, percentage: 14.2 },
       { category: 'Missions & Other', count: 4, amountGhs: 1400, percentage: 6.2 },
     ];
-  }, [givingSummary.byCategory]);
+  }, [givingSummary.byCategory, isDemoMode]);
 
   // -------------------------------------------------------------------------
   // 5. Budget Against Actual Utilization Lines
@@ -242,6 +274,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         percentageUsed: u.utilizationPercentage,
       }));
     }
+
+    if (!isDemoMode) return [];
 
     return [
       {
@@ -281,7 +315,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         percentageUsed: 70.8,
       },
     ];
-  }, [budgetUtilization]);
+  }, [budgetUtilization, isDemoMode]);
 
   // -------------------------------------------------------------------------
   // 6. Recent Posted Transactions (Last 10)
@@ -298,10 +332,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           fundName: firstLine?.fundId === 'fund-bld' ? 'Temple Building Fund' : 'General Operating Fund',
           fundCode: firstLine?.fundId === 'fund-bld' ? 'BLD' : 'GEN',
           amountGhs: Number(e.totalDebitGhs) / 100,
-          postedBy: e.createdBy || 'Elder Kofi Mensah',
+          postedBy: e.createdBy || currentUser.fullName,
         };
       });
     }
+
+    if (!isDemoMode) return [];
 
     return [
       {
@@ -335,7 +371,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         postedBy: 'Elder Kofi Mensah',
       },
     ];
-  }, [entries]);
+  }, [entries, isDemoMode, currentUser.fullName]);
 
   // -------------------------------------------------------------------------
   // 7. Active Pledge Campaigns
@@ -350,6 +386,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         percentageFulfilled: c.fulfillmentPercentage,
       }));
     }
+
+    if (!isDemoMode) return [];
 
     return [
       {
@@ -367,7 +405,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         percentageFulfilled: 56.5,
       },
     ];
-  }, [pledgeStatus.campaigns]);
+  }, [pledgeStatus.campaigns, isDemoMode]);
 
   // -------------------------------------------------------------------------
   // 8. Role-Specific Dashboards (Section 3.3)
@@ -377,7 +415,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       <div className="space-y-6">
         <DashboardHeader
           period={period}
-          onPeriodChange={setPeriod}
+          onPeriodChange={handlePeriodChange}
           currency={currency}
           onCurrencyToggle={setCurrency}
           usdRate={usdRate}
@@ -396,11 +434,33 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
 
   if (role === 'Pastor / Elder') {
     const totalRev = Number(incomeExpenditure.totalIncomePesewas) / 100;
+    const tithesFromGiving = givingSummary.byCategory
+      .filter((c) => c.category.toLowerCase().includes('tithe'))
+      .reduce((s, c) => s + Number(c.totalPesewas) / 100, 0);
+    const offeringsFromGiving = givingSummary.byCategory
+      .filter((c) => c.category.toLowerCase().includes('general') || c.category.toLowerCase().includes('offering'))
+      .reduce((s, c) => s + Number(c.totalPesewas) / 100, 0);
+    const totalFromGiving = Number(givingSummary.totalGivingPesewas) / 100;
+    const tithesGhs =
+      tithesFromGiving > 0
+        ? tithesFromGiving
+        : incomeExpenditure.incomes
+            .filter((i) => i.accountCode === '4010')
+            .reduce((s, i) => s + Number(i.amountPesewas) / 100, 0);
+    const offeringsGhs =
+      offeringsFromGiving > 0
+        ? offeringsFromGiving
+        : incomeExpenditure.incomes
+            .filter((i) => i.accountCode === '4020')
+            .reduce((s, i) => s + Number(i.amountPesewas) / 100, 0);
+    const totalGivingGhs = totalFromGiving > 0 ? totalFromGiving : totalRev;
+    const specialGhs = Math.max(0, totalGivingGhs - tithesGhs - offeringsGhs);
+
     return (
       <div className="space-y-6">
         <DashboardHeader
           period={period}
-          onPeriodChange={setPeriod}
+          onPeriodChange={handlePeriodChange}
           currency={currency}
           onCurrencyToggle={setCurrency}
           usdRate={usdRate}
@@ -413,12 +473,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           onNavigate={onNavigate}
           pendingRequisitions={pendingRequisitions}
           givingSummaryTotals={{
-            totalGivingGhs: totalRev,
-            tithesGhs: totalRev * 0.6,
-            offeringsGhs: totalRev * 0.25,
-            specialGhs: totalRev * 0.15,
+            totalGivingGhs,
+            tithesGhs,
+            offeringsGhs,
+            specialGhs,
           }}
-          onApproveRequisition={(id) => approveRequisition(id, currentUser.fullName)}
+          onApproveRequisition={(id) => {
+            const targetReq = requisitions.find((r) => r.id === id);
+            if (targetReq && targetReq.submittedById === currentUser.id) {
+              const msg = 'Separation of duties: You cannot approve a requisition you submitted.';
+              if (toastContext) toastContext.showToast(msg, 'error');
+              else alert(msg);
+              return;
+            }
+            approveRequisition(id, currentUser.fullName);
+          }}
           onRejectRequisition={(id) => rejectRequisition(id, 'Returned by Pastor')}
         />
         <FundsTableSection funds={fundRows} currency={currency} />
@@ -436,7 +505,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       <div className="space-y-6">
         <DashboardHeader
           period={period}
-          onPeriodChange={setPeriod}
+          onPeriodChange={handlePeriodChange}
           currency={currency}
           onCurrencyToggle={setCurrency}
           usdRate={usdRate}
@@ -460,7 +529,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       <div className="space-y-6">
         <DashboardHeader
           period={period}
-          onPeriodChange={setPeriod}
+          onPeriodChange={handlePeriodChange}
           currency={currency}
           onCurrencyToggle={setCurrency}
           usdRate={usdRate}
@@ -486,7 +555,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       <div className="space-y-6">
         <DashboardHeader
           period={period}
-          onPeriodChange={setPeriod}
+          onPeriodChange={handlePeriodChange}
           currency={currency}
           onCurrencyToggle={setCurrency}
           usdRate={usdRate}
@@ -506,7 +575,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       {/* Slim Page Header with Period & Currency Controls */}
       <DashboardHeader
         period={period}
-        onPeriodChange={setPeriod}
+        onPeriodChange={handlePeriodChange}
         currency={currency}
         onCurrencyToggle={setCurrency}
         usdRate={usdRate}
@@ -521,44 +590,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
 
       {/* Needs Attention (Only when there are actionable alerts) */}
       <NeedsAttentionSection items={attentionItems} />
-
-      {/* Daily Security Summary Card (Spec Section C5) */}
-      <div className="p-4 rounded-[var(--radius)] bg-[var(--surface-card)] border border-[var(--surface-border)] flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center shrink-0 border border-emerald-200 dark:border-emerald-800">
-            <ShieldCheck className="w-5 h-5 text-emerald-600" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-[var(--text-primary)]">
-                Security & Anti-Tampering Health
-              </span>
-              <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                {dailySecuritySummary.healthStatus === 'HEALTHY' ? 'Normal' : dailySecuritySummary.healthStatus}
-              </span>
-            </div>
-            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-              Ledger Hash Chain: <span className="text-emerald-600 font-medium">100% Intact (SHA-256)</span> · Failed logins (24h): <span className="font-semibold">{dailySecuritySummary.failedLogins24h}</span> · Last verified backup: <span className="font-medium">{dailySecuritySummary.lastBackupVerificationDate || '04 Nov 2026'}</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {dailySecuritySummary.unacknowledgedHighAlertsCount > 0 && (
-            <span className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-amber-50 border border-amber-300 text-amber-800 text-[12px] font-semibold flex items-center gap-1.5">
-              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-              <span>{dailySecuritySummary.unacknowledgedHighAlertsCount} pending review</span>
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-border)] text-[var(--text-primary)] text-xs font-semibold border border-[var(--surface-border)] transition cursor-pointer"
-          >
-            Open Security events
-          </button>
-        </div>
-      </div>
 
       {/* Quick Action Tiles */}
       <QuickActionsSection onNavigate={onNavigate} />
@@ -618,12 +649,23 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           </div>
 
           <div className="divide-y divide-[var(--surface-border-subtle)] text-xs">
-            {[
-              { donor: 'Kwame Mensah', category: 'Tithe', amountGhs: 2000, date: '2026-10-12', ref: 'ENV-012' },
-              { donor: 'Akua Mansa', category: 'Building Pledge', amountGhs: 1500, date: '2026-10-12', ref: 'ENV-019' },
-              { donor: 'Sister Grace Addo', category: 'Special Thanksgiving', amountGhs: 850, date: '2026-10-14', ref: 'ENV-034' },
-              { donor: 'General Congregation', category: 'Sunday Offering', amountGhs: 3500, date: '2026-10-12', ref: 'BASKET-1' },
-            ].map((g, idx) => (
+            {(showSeedPreview
+              ? [
+                  { donor: 'Kwame Mensah', category: 'Tithe', amountGhs: 2000, date: '2026-10-12', ref: 'ENV-012' },
+                  { donor: 'Akua Mansa', category: 'Building Pledge', amountGhs: 1500, date: '2026-10-12', ref: 'ENV-019' },
+                  { donor: 'Sister Grace Addo', category: 'Special Thanksgiving', amountGhs: 850, date: '2026-10-14', ref: 'ENV-034' },
+                  { donor: 'General Congregation', category: 'Sunday Offering', amountGhs: 3500, date: '2026-10-12', ref: 'BASKET-1' },
+                ]
+              : getMaskedGivingRecords()
+                  .slice(0, 6)
+                  .map((rec) => ({
+                    donor: rec.memberName || 'Member',
+                    category: rec.category,
+                    amountGhs: Number(rec.amountPesewas) / 100,
+                    date: rec.serviceDate,
+                    ref: rec.receiptNumber,
+                  }))
+            ).map((g, idx) => (
               <div key={idx} className="p-3.5 flex items-center justify-between hover:bg-[var(--surface-subtle)] transition">
                 <div>
                   <div className="font-semibold text-sm text-[var(--text-primary)]">
@@ -641,6 +683,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
                 </div>
               </div>
             ))}
+            {!showSeedPreview && getMaskedGivingRecords().length === 0 && (
+              <div className="p-4 text-center text-[var(--text-muted)]">
+                No individual member tithes or pledges recorded yet.
+              </div>
+            )}
           </div>
         </div>
       )}

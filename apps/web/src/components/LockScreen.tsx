@@ -10,7 +10,9 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
+import { useTenant } from '../context/TenantContext.js';
 import { useSync } from '../context/SyncContext.js';
+import { useRouter } from '../context/RouterContext.js';
 import { defaultChurchSettings } from '../config/churchSettings.js';
 import { validatePinStrength } from '@church/domain';
 import { RoleSwitcherModal } from './RoleSwitcherModal.js';
@@ -25,17 +27,28 @@ export const LockScreen: React.FC = () => {
     authPolicyConfig,
     setUserPin,
     hasConfiguredPin,
+    switchChurch,
   } = useAuth();
 
+  const { activeChurch, churches, cachedLogoDataUrl } = useTenant();
   const { pendingUploadCount } = useSync();
+  const { route, navigate } = useRouter();
+  const effectiveLogo = cachedLogoDataUrl || activeChurch.logoUrl;
 
   // Mode states: PIN unlock, first sign-in setup, confirm setup, or online auth
-  const [mode, setMode] = useState<'PIN' | 'CREATE_PIN' | 'CONFIRM_PIN' | 'ONLINE'>('PIN');
+  const [mode, setMode] = useState<'PIN' | 'CREATE_PIN' | 'CONFIRM_PIN' | 'ONLINE'>(() =>
+    route.type === 'login' ? 'ONLINE' : 'PIN'
+  );
   const [pin, setPin] = useState('');
   const [tempCreatedPin, setTempCreatedPin] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isShaking, setIsShaking] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
+  const activeChurches = useMemo(
+    () => churches.filter((c) => !c.isArchived),
+    [churches]
+  );
+  const isGenericChurchLogin = route.type === 'login' && !route.slug;
 
   // Online Sign-In state
   const [email, setEmail] = useState(currentUser.email || '');
@@ -53,23 +66,64 @@ export const LockScreen: React.FC = () => {
   const isOfflineWindowExpired = elapsedDays > authPolicyConfig.offlineWindowDays;
   const isPinExhausted = failedPinAttempts >= authPolicyConfig.maxOfflinePinAttempts;
 
-  // Determine initial mode based on whether a PIN is already configured
+  // Determine initial mode: Church Login (#/login or #/c/slug) always opens Online Sign-In;
+  // in-app session lock uses PIN / CREATE_PIN unless offline window or PIN attempts are exhausted.
   useEffect(() => {
-    if (isPinExhausted || isOfflineWindowExpired) {
+    if (route.type === 'login' || isPinExhausted || isOfflineWindowExpired) {
       setMode('ONLINE');
     } else if (!hasConfiguredPin()) {
       setMode('CREATE_PIN');
     } else {
       setMode('PIN');
     }
-  }, [hasConfiguredPin, isPinExhausted, isOfflineWindowExpired, currentUser.id]);
+  }, [hasConfiguredPin, isPinExhausted, isOfflineWindowExpired, currentUser.id, route]);
 
-  // Keep email in sync when user changes via RoleSwitcher
+  // Keep email in sync with active tenant or user changes, and reset transient credentials when returning to login
   useEffect(() => {
-    setEmail(currentUser.email || '');
+    if (route.type === 'login' && !route.slug) {
+      setEmail('');
+      setPassword('');
+      setMfaCode('');
+      setOnlineError(null);
+    } else if (activeChurch.id !== currentUser.branchId && activeChurch.email) {
+      setEmail(activeChurch.email);
+    } else {
+      setEmail(currentUser.email || activeChurch.email || '');
+    }
     setPin('');
     setErrorMessage(null);
-  }, [currentUser]);
+  }, [currentUser, activeChurch.id, activeChurch.email, route]);
+
+  const completeWorkspaceEntry = useCallback(
+    (overrideChurchId?: string, signedInEmail?: string) => {
+      const targetId =
+        overrideChurchId || (route.type === 'login' && route.slug ? activeChurch?.id : undefined);
+      if (targetId) {
+        const targetChurch = churches.find((c) => c.id === targetId);
+        switchChurch(
+          targetId,
+          targetChurch?.name || activeChurch?.name,
+          targetChurch?.slug || activeChurch?.slug
+        );
+      }
+      if (route.type === 'login') {
+        if (!overrideChurchId && !route.slug && signedInEmail?.trim().toLowerCase() === 'superadmin@platform.gh') {
+          navigate('#/super-admin');
+        } else {
+          navigate('#/dashboard');
+        }
+      }
+    },
+    [
+      activeChurch?.id,
+      activeChurch?.name,
+      activeChurch?.slug,
+      churches,
+      switchChurch,
+      route,
+      navigate,
+    ]
+  );
 
   // Strip duplicate or role suffixes (e.g. "(Treasurer) (Treasurer)") to display the user's name only
   const cleanUserName = useMemo(() => {
@@ -114,7 +168,10 @@ export const LockScreen: React.FC = () => {
         // Valid confirmation: persist PIN and unlock app
         setUserPin(enteredPin);
         setErrorMessage(null);
-        unlockAppWithEvaluation(enteredPin);
+        const evalRes = unlockAppWithEvaluation(enteredPin);
+        if (evalRes.isUnlocked) {
+          completeWorkspaceEntry();
+        }
         return;
       }
 
@@ -139,6 +196,7 @@ export const LockScreen: React.FC = () => {
         } else {
           setPin('');
           setErrorMessage(null);
+          completeWorkspaceEntry();
         }
       }
     },
@@ -148,6 +206,7 @@ export const LockScreen: React.FC = () => {
       triggerShake,
       setUserPin,
       unlockAppWithEvaluation,
+      completeWorkspaceEntry,
       authPolicyConfig.maxOfflinePinAttempts,
       failedPinAttempts,
     ]
@@ -215,6 +274,8 @@ export const LockScreen: React.FC = () => {
 
       if (!res.success) {
         setOnlineError(res.error || 'Sign-in failed. Please check your credentials.');
+      } else {
+        completeWorkspaceEntry(res.authenticatedChurchId, email);
       }
     } finally {
       setIsSubmittingOnline(false);
@@ -232,6 +293,8 @@ export const LockScreen: React.FC = () => {
       });
       if (!res.success) {
         setOnlineError(res.error || 'Passkey verification failed');
+      } else {
+        completeWorkspaceEntry(res.authenticatedChurchId);
       }
     } finally {
       setIsSubmittingOnline(false);
@@ -252,22 +315,30 @@ export const LockScreen: React.FC = () => {
       aria-label="Application Lock Screen"
     >
       <div className="w-full max-w-sm flex flex-col items-center text-center space-y-5 my-auto">
-        {/* Church Logo replacing the glowing padlock */}
+        {/* Church Logo (white-label or default crest) */}
         <div
-          className="w-14 h-14 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-[var(--accent)] flex items-center justify-center shadow-sm"
+          className="w-14 h-14 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-[var(--accent)] flex items-center justify-center shadow-sm overflow-hidden"
           aria-hidden="true"
         >
-          <Landmark className="w-7 h-7" />
+          {effectiveLogo ? (
+            <img src={effectiveLogo} alt={activeChurch.name} className="w-full h-full object-contain p-1" />
+          ) : (
+            <Landmark className="w-7 h-7" />
+          )}
         </div>
 
         {/* Church Name & User Name Only */}
         <div className="space-y-1">
           <h1 className="font-serif text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            {defaultChurchSettings.churchName}
+            {isGenericChurchLogin
+              ? 'Church Workspace Sign-In'
+              : activeChurch.name || defaultChurchSettings.churchName}
           </h1>
           <h2 className="sr-only">App Locked</h2>
           <p className="text-base font-medium text-[var(--text-secondary)]">
-            {cleanUserName}
+            {isGenericChurchLogin
+              ? 'Select your church or sign in with your church email'
+              : cleanUserName}
           </p>
         </div>
 
@@ -467,6 +538,46 @@ export const LockScreen: React.FC = () => {
               </div>
             )}
 
+            {activeChurches.length > 1 && (
+              <div className="space-y-1">
+                <label
+                  htmlFor="lock-church-select"
+                  className="block text-[11px] font-semibold text-[var(--text-secondary)]"
+                >
+                  Church Workspace
+                </label>
+                <select
+                  id="lock-church-select"
+                  value={route.type === 'login' && route.slug ? activeChurch.slug : isGenericChurchLogin ? '' : activeChurch.slug}
+                  onChange={(e) => {
+                    const nextSlug = e.target.value;
+                    if (!nextSlug) {
+                      navigate('#/login');
+                      return;
+                    }
+                    const selected = activeChurches.find((c) => c.slug === nextSlug);
+                    if (selected) {
+                      switchChurch(selected.id, selected.name, selected.slug);
+                      if (selected.email) {
+                        setEmail(selected.email);
+                      }
+                      navigate(`#/c/${encodeURIComponent(selected.slug)}`);
+                    }
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-ground)] text-[var(--text-primary)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                >
+                  {isGenericChurchLogin && (
+                    <option value="">All Churches (detect from email or choose below)</option>
+                  )}
+                  {activeChurches.map((c) => (
+                    <option key={c.id} value={c.slug}>
+                      {c.name} (/c/{c.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="space-y-1">
               <label
                 htmlFor="lock-email"
@@ -507,12 +618,12 @@ export const LockScreen: React.FC = () => {
                 htmlFor="lock-mfa"
                 className="block text-[11px] font-semibold text-[var(--text-secondary)]"
               >
-                Two-step verification code
+                Two-step verification code <span className="font-normal text-[var(--text-muted)]">(optional)</span>
               </label>
               <input
                 id="lock-mfa"
                 type="text"
-                placeholder="6-digit code (Authenticator or Recovery code)"
+                placeholder="6-digit code (optional — leave blank to skip)"
                 value={mfaCode}
                 onChange={(e) => setMfaCode(e.target.value)}
                 className="w-full px-3 py-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-ground)] text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
@@ -579,6 +690,23 @@ export const LockScreen: React.FC = () => {
               : 'All entries synced'}
           </p>
           <p>CCIA Accounting • v1.0.0</p>
+          <div className="pt-1 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('#/landing')}
+              className="underline hover:text-[var(--text-primary)]"
+            >
+              Platform Overview &amp; Pricing
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => navigate('#/super-admin')}
+              className="underline hover:text-[var(--text-primary)]"
+            >
+              Super Admin
+            </button>
+          </div>
         </div>
       </div>
 

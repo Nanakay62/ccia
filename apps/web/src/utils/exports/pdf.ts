@@ -34,6 +34,7 @@ export interface PdfExportOptions {
   reportTitle: string;
   churchName?: string;
   branchName?: string;
+  taxRegNumber?: string;
   periodText: string;
   currency: 'GHS' | 'USD';
   columns: PdfColumnDef[];
@@ -49,7 +50,8 @@ export async function exportReportToPdf(options: PdfExportOptions): Promise<void
     filename,
     reportTitle,
     churchName = defaultChurchSettings.churchName,
-    branchName = defaultChurchSettings.branchName,
+    branchName = churchName === defaultChurchSettings.churchName ? defaultChurchSettings.branchName : '',
+    taxRegNumber = churchName === defaultChurchSettings.churchName ? defaultChurchSettings.taxRegNumber : '',
     periodText,
     currency,
     columns,
@@ -101,7 +103,8 @@ export async function exportReportToPdf(options: PdfExportOptions): Promise<void
     y -= 16;
 
     // Branch & Report Title
-    page.drawText(`${sanitizeForPdf(branchName)} -- ${sanitizeForPdf(reportTitle)}`, {
+    const subtitle = branchName ? `${sanitizeForPdf(branchName)} -- ${sanitizeForPdf(reportTitle)}` : sanitizeForPdf(reportTitle);
+    page.drawText(subtitle, {
       x: margin,
       y,
       size: 11,
@@ -350,7 +353,10 @@ export async function exportReportToPdf(options: PdfExportOptions): Promise<void
       color: rgb(0.45, 0.5, 0.6),
     });
 
-    p.drawText(`${defaultChurchSettings.churchName} • ${defaultChurchSettings.taxRegNumber}`, {
+    const footerBranding = taxRegNumber
+      ? `${sanitizeForPdf(churchName)} * ${sanitizeForPdf(taxRegNumber)}`
+      : sanitizeForPdf(churchName);
+    p.drawText(footerBranding, {
       x: margin,
       y: 18,
       size: 7.5,

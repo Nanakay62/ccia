@@ -259,6 +259,7 @@ export const ExpensesView: React.FC = () => {
         currency: 'GHS',
         grossAmountPesewas: grossPesewas,
         withholdingTaxRate: vWhtRate,
+        status: currentUser.role === 'Treasurer' ? 'APPROVED' : 'PENDING_APPROVAL',
         chequeNumber: vChequeNum.trim() || undefined,
         momoNetwork: vMomoNet,
         momoReference: vMomoRef.trim() || undefined,
@@ -274,7 +275,10 @@ export const ExpensesView: React.FC = () => {
       setSelectedPrintVoucher(voucher);
 
       showToast({
-        message: `Payment Voucher ${voucher.voucherNumber} created. Net payable: GHS ${(Number(netPesewas) / 100).toFixed(2)}${whtPesewas > 0n ? ` (WHT GHS ${(Number(whtPesewas) / 100).toFixed(2)} posted to Tax Payable)` : ''}. Journal entry linked!`,
+        message:
+          voucher.status === 'PENDING_APPROVAL'
+            ? `Payment Voucher ${voucher.voucherNumber} submitted for Treasurer authorization.`
+            : `Payment Voucher ${voucher.voucherNumber} created. Net payable: GHS ${(Number(netPesewas) / 100).toFixed(2)}${whtPesewas > 0n ? ` (WHT GHS ${(Number(whtPesewas) / 100).toFixed(2)} posted to Tax Payable)` : ''}. Journal entry linked!`,
       });
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));

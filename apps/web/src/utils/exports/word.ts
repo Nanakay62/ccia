@@ -30,6 +30,12 @@ export interface WordExportColumn {
 
 export interface WordExportOptions {
   title: string;
+  churchName?: string;
+  branchName?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  taxRegNumber?: string;
   periodText?: string;
   currency?: string;
   columns: WordExportColumn[];
@@ -45,6 +51,12 @@ export interface WordExportOptions {
 
 export const exportReportToWord = ({
   title,
+  churchName = defaultChurchSettings.churchName,
+  branchName,
+  address,
+  phone,
+  email,
+  taxRegNumber,
   periodText = 'Current Financial Period',
   currency = 'GHS',
   columns,
@@ -57,6 +69,12 @@ export const exportReportToWord = ({
   notes,
   filename,
 }: WordExportOptions): void => {
+  const isDefaultBranding = churchName === defaultChurchSettings.churchName;
+  const resolvedBranchName = branchName ?? (isDefaultBranding ? defaultChurchSettings.branchName : '');
+  const resolvedAddress = address ?? (isDefaultBranding ? defaultChurchSettings.address : '');
+  const resolvedPhone = phone ?? (isDefaultBranding ? defaultChurchSettings.phone : '');
+  const resolvedEmail = email ?? (isDefaultBranding ? defaultChurchSettings.email : '');
+  const resolvedTaxRegNumber = taxRegNumber ?? (isDefaultBranding ? defaultChurchSettings.taxRegNumber : '');
   const currentDate = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
@@ -139,20 +157,36 @@ export const exportReportToWord = ({
         <tr>
           <td style="vertical-align: top;">
             <div style="font-size: 16pt; font-weight: bold; font-family: Georgia, serif; color: #1e3a8a;">
-              ${escapeHtml(defaultChurchSettings.churchName)}
+              ${escapeHtml(churchName)}
             </div>
-            <div style="font-size: 11pt; font-weight: bold; color: #334155; margin-top: 2px;">
-              ${escapeHtml(defaultChurchSettings.branchName)}
-            </div>
-            <div style="font-size: 9.5pt; color: #64748b; margin-top: 2px;">
-              ${escapeHtml(defaultChurchSettings.address)}
-            </div>
-            <div style="font-size: 9pt; color: #64748b;">
-              Tel: ${escapeHtml(defaultChurchSettings.phone)} • Email: ${escapeHtml(defaultChurchSettings.email)}
-            </div>
-            <div style="font-size: 9pt; font-weight: bold; color: #475569; margin-top: 2px;">
-              ${escapeHtml(defaultChurchSettings.taxRegNumber)}
-            </div>
+            ${
+              resolvedBranchName
+                ? `<div style="font-size: 11pt; font-weight: bold; color: #334155; margin-top: 2px;">
+              ${escapeHtml(resolvedBranchName)}
+            </div>`
+                : ''
+            }
+            ${
+              resolvedAddress
+                ? `<div style="font-size: 9.5pt; color: #64748b; margin-top: 2px;">
+              ${escapeHtml(resolvedAddress)}
+            </div>`
+                : ''
+            }
+            ${
+              resolvedPhone || resolvedEmail
+                ? `<div style="font-size: 9pt; color: #64748b;">
+              ${[resolvedPhone ? `Tel: ${escapeHtml(resolvedPhone)}` : '', resolvedEmail ? `Email: ${escapeHtml(resolvedEmail)}` : ''].filter(Boolean).join(' • ')}
+            </div>`
+                : ''
+            }
+            ${
+              resolvedTaxRegNumber
+                ? `<div style="font-size: 9pt; font-weight: bold; color: #475569; margin-top: 2px;">
+              ${escapeHtml(resolvedTaxRegNumber)}
+            </div>`
+                : ''
+            }
           </td>
           <td style="vertical-align: top; text-align: right;">
             <div style="display: inline-block; background-color: #0f172a; color: #ffffff; padding: 4px 12px; font-size: 10pt; font-weight: bold; text-transform: uppercase;">

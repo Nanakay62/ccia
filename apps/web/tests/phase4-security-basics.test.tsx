@@ -190,7 +190,7 @@ describe('Phase 4: Security Basics & Dual-Custody Verification (Spec Section C1,
       ).toBeTruthy();
 
       // Verify pending request in mock data
-      expect(screen.getAllByText(/Akosua Osei/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Rev\. Diana/i).length).toBeGreaterThan(0);
 
       // Verify Active User Sessions section
       expect(screen.getByText(/Active User Sessions/i)).toBeTruthy();

@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import { useFixedAssets } from '../../context/FixedAssetsContext.js';
 import { StatusDot } from '../ui/StatusDot.js';
-import { exportReportToCSV } from '../../utils/exports/csv.js';
+import { exportReportToExcel, generateCsv, downloadCsv } from '../../utils/exports/index.js';
+import { defaultChurchSettings } from '../../config/churchSettings.js';
 
 type ReportSubTab = 'movement' | 'reconciliation' | 'forecast' | 'lifecycle';
 
@@ -87,37 +88,171 @@ export const ReportsTab: React.FC = () => {
     return { fullyDepreciatedInUse, expiringWarranty, expiringInsurance, byCustodian };
   }, [assets]);
 
-  // Export handlers
-  const handleExportCSV = () => {
+  // Export handlers (Styled Excel + CSV side by side)
+  const handleExport = async (format: 'excel' | 'csv') => {
+    const buildAndExport = async (spec: {
+      baseName: string;
+      sheetName: string;
+      reportTitle: string;
+      periodText: string;
+      columns: { header: string; key: string; width?: number; isCurrency?: boolean }[];
+      data: Record<string, string | number>[];
+      summaryRows?: { label: string; value: number | string }[];
+    }) => {
+      if (format === 'excel') {
+        await exportReportToExcel({
+          filename: `${spec.baseName}.xlsx`,
+          sheetName: spec.sheetName,
+          reportTitle: spec.reportTitle,
+          churchName: defaultChurchSettings.churchName,
+          branchName: defaultChurchSettings.branchName,
+          periodText: spec.periodText,
+          currency: 'GHS',
+          columns: spec.columns,
+          data: spec.data,
+          summaryRows: spec.summaryRows,
+        });
+      } else {
+        downloadCsv(
+          `${spec.baseName}.csv`,
+          generateCsv(
+            spec.columns.map((c) => c.header),
+            spec.data.map((row) =>
+              spec.columns.map((c) =>
+                c.isCurrency && typeof row[c.key] === 'number'
+                  ? (row[c.key] as number).toFixed(2)
+                  : String(row[c.key] ?? '')
+              )
+            )
+          )
+        );
+      }
+    };
+
     if (activeSubTab === 'movement') {
-      const rows = movementSchedule.rows.map((r) => ({
-        Category: r.categoryName,
-        'Cost At Start': (Number(r.costAtStartPesewas) / 100).toFixed(2),
-        Additions: (Number(r.additionsCostPesewas) / 100).toFixed(2),
-        Disposals: (Number(r.disposalsCostPesewas) / 100).toFixed(2),
-        'Cost At End': (Number(r.costAtEndPesewas) / 100).toFixed(2),
-        'Acc Dep At Start': (Number(r.accumulatedDepreciationAtStartPesewas) / 100).toFixed(2),
-        'Dep Charge For Year': (Number(r.chargeForPeriodPesewas) / 100).toFixed(2),
-        'Acc Dep Disposals': (Number(r.disposalsAccumulatedDepreciationPesewas) / 100).toFixed(2),
-        'Acc Dep At End': (Number(r.accumulatedDepreciationAtEndPesewas) / 100).toFixed(2),
-        'Net Book Value At Start': (Number(r.netBookValueAtStartPesewas) / 100).toFixed(2),
-        'Net Book Value At End': (Number(r.netBookValueAtEndPesewas) / 100).toFixed(2),
+      const data = movementSchedule.rows.map((r) => ({
+        category: r.categoryName,
+        costStart: Number(r.costAtStartPesewas) / 100,
+        additions: Number(r.additionsCostPesewas) / 100,
+        disposals: Number(r.disposalsCostPesewas) / 100,
+        costEnd: Number(r.costAtEndPesewas) / 100,
+        accDepStart: Number(r.accumulatedDepreciationAtStartPesewas) / 100,
+        depCharge: Number(r.chargeForPeriodPesewas) / 100,
+        accDepDisposals: Number(r.disposalsAccumulatedDepreciationPesewas) / 100,
+        accDepEnd: Number(r.accumulatedDepreciationAtEndPesewas) / 100,
+        nbvStart: Number(r.netBookValueAtStartPesewas) / 100,
+        nbvEnd: Number(r.netBookValueAtEndPesewas) / 100,
       }));
-      exportReportToCSV(rows, `fixed_assets_movement_schedule_${selectedYear}.csv`);
+      const totalNbvEnd = data.reduce((sum, r) => sum + r.nbvEnd, 0);
+      await buildAndExport({
+        baseName: `fixed_assets_movement_schedule_${selectedYear}`,
+        sheetName: 'Movement Schedule',
+        reportTitle: `Fixed Assets Movement Schedule (${selectedYear})`,
+        periodText: `FY ${selectedYear} (01 Jan - 31 Dec)`,
+        columns: [
+          { header: 'Category', key: 'category', width: 24 },
+          { header: 'Cost at Start', key: 'costStart', width: 15, isCurrency: true },
+          { header: 'Additions', key: 'additions', width: 14, isCurrency: true },
+          { header: 'Disposals', key: 'disposals', width: 14, isCurrency: true },
+          { header: 'Cost at End', key: 'costEnd', width: 15, isCurrency: true },
+          { header: 'Acc. Dep Start', key: 'accDepStart', width: 15, isCurrency: true },
+          { header: 'Dep Charge', key: 'depCharge', width: 14, isCurrency: true },
+          { header: 'Acc. Dep Disposals', key: 'accDepDisposals', width: 16, isCurrency: true },
+          { header: 'Acc. Dep End', key: 'accDepEnd', width: 15, isCurrency: true },
+          { header: 'NBV at Start', key: 'nbvStart', width: 15, isCurrency: true },
+          { header: 'NBV at End', key: 'nbvEnd', width: 15, isCurrency: true },
+        ],
+        data,
+        summaryRows: [{ label: 'Total Closing Net Book Value (GHS)', value: totalNbvEnd }],
+      });
     } else if (activeSubTab === 'reconciliation') {
-      const rows = reconciliation.rows.map((r) => ({
-        Category: r.categoryName,
-        'Asset Account': r.assetAccountCode,
-        'Register Cost': (Number(r.registerCostPesewas) / 100).toFixed(2),
-        'Ledger Cost': (Number(r.ledgerCostPesewas) / 100).toFixed(2),
-        'Cost Diff': (Number(r.costDifferencePesewas) / 100).toFixed(2),
-        'Acc Dep Account': r.accumulatedDepreciationAccountCode,
-        'Register Acc Dep': (Number(r.registerAccDepPesewas) / 100).toFixed(2),
-        'Ledger Acc Dep': (Number(r.ledgerAccDepPesewas) / 100).toFixed(2),
-        'Acc Dep Diff': (Number(r.accDepDifferencePesewas) / 100).toFixed(2),
-        'In Balance': r.isInBalance ? 'YES' : 'NO',
+      const data = reconciliation.rows.map((r) => ({
+        category: r.categoryName,
+        assetAcct: r.assetAccountCode,
+        regCost: Number(r.registerCostPesewas) / 100,
+        ledCost: Number(r.ledgerCostPesewas) / 100,
+        costDiff: Number(r.costDifferencePesewas) / 100,
+        accDepAcct: r.accumulatedDepreciationAccountCode,
+        regAccDep: Number(r.registerAccDepPesewas) / 100,
+        ledAccDep: Number(r.ledgerAccDepPesewas) / 100,
+        accDepDiff: Number(r.accDepDifferencePesewas) / 100,
+        inBalance: r.isInBalance ? 'YES' : 'NO',
       }));
-      exportReportToCSV(rows, `fixed_assets_register_ledger_reconciliation.csv`);
+      await buildAndExport({
+        baseName: 'fixed_assets_register_ledger_reconciliation',
+        sheetName: 'Asset Reconciliation',
+        reportTitle: 'Fixed Assets Register vs General Ledger Reconciliation',
+        periodText: `As at ${new Date().toISOString().slice(0, 10)}`,
+        columns: [
+          { header: 'Category', key: 'category', width: 24 },
+          { header: 'Asset Account', key: 'assetAcct', width: 14 },
+          { header: 'Register Cost', key: 'regCost', width: 16, isCurrency: true },
+          { header: 'Ledger Cost', key: 'ledCost', width: 16, isCurrency: true },
+          { header: 'Cost Diff', key: 'costDiff', width: 14, isCurrency: true },
+          { header: 'Acc. Dep Account', key: 'accDepAcct', width: 16 },
+          { header: 'Register Acc. Dep', key: 'regAccDep', width: 17, isCurrency: true },
+          { header: 'Ledger Acc. Dep', key: 'ledAccDep', width: 16, isCurrency: true },
+          { header: 'Acc. Dep Diff', key: 'accDepDiff', width: 15, isCurrency: true },
+          { header: 'In Balance', key: 'inBalance', width: 12 },
+        ],
+        data,
+      });
+    } else if (activeSubTab === 'forecast') {
+      const data = Object.entries(forecast.byCategory).map(([category, vals]) => ({
+        category,
+        y2026: Number(vals[0] ?? 0n) / 100,
+        y2027: Number(vals[1] ?? 0n) / 100,
+        y2028: Number(vals[2] ?? 0n) / 100,
+        y2029: Number(vals[3] ?? 0n) / 100,
+        y2030: Number(vals[4] ?? 0n) / 100,
+      }));
+      await buildAndExport({
+        baseName: 'fixed_assets_5yr_depreciation_forecast',
+        sheetName: '5-Year Forecast',
+        reportTitle: '5-Year Depreciation & Carrying Value Forecast',
+        periodText: `${forecast.years[0]} – ${forecast.years[forecast.years.length - 1]}`,
+        columns: [
+          { header: 'Asset Category', key: 'category', width: 26 },
+          { header: '2026 (GHS)', key: 'y2026', width: 15, isCurrency: true },
+          { header: '2027 (GHS)', key: 'y2027', width: 15, isCurrency: true },
+          { header: '2028 (GHS)', key: 'y2028', width: 15, isCurrency: true },
+          { header: '2029 (GHS)', key: 'y2029', width: 15, isCurrency: true },
+          { header: '2030 (GHS)', key: 'y2030', width: 15, isCurrency: true },
+        ],
+        data,
+        summaryRows: [
+          {
+            label: 'Total 2026 Projected Charge (GHS)',
+            value: Number(forecast.yearTotals[0] ?? 0n) / 100,
+          },
+        ],
+      });
+    } else {
+      const data = assets.map((a) => ({
+        tag: a.assetTag,
+        name: a.name,
+        custodian: a.custodian || 'Unassigned',
+        status: a.status,
+        warranty: a.warrantyExpiry || '—',
+        insurance: a.insuranceExpiry || '—',
+        cost: Number(a.costInGhsPesewas) / 100,
+      }));
+      await buildAndExport({
+        baseName: 'fixed_assets_custodians_lifecycle',
+        sheetName: 'Asset Lifecycle',
+        reportTitle: 'Fixed Assets Custodians, Warranty & Insurance Schedule',
+        periodText: `As at ${new Date().toISOString().slice(0, 10)}`,
+        columns: [
+          { header: 'Asset Tag', key: 'tag', width: 16 },
+          { header: 'Asset Name', key: 'name', width: 28 },
+          { header: 'Custodian', key: 'custodian', width: 24 },
+          { header: 'Status', key: 'status', width: 14 },
+          { header: 'Warranty Expiry', key: 'warranty', width: 16 },
+          { header: 'Insurance Expiry', key: 'insurance', width: 16 },
+          { header: 'Historical Cost (GHS)', key: 'cost', width: 20, isCurrency: true },
+        ],
+        data,
+      });
     }
   };
 
@@ -186,10 +321,17 @@ export const ReportsTab: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleExportCSV}
+            onClick={() => void handleExport('excel')}
             className="px-2.5 py-1 border border-[var(--surface-border)] rounded text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1 transition"
           >
-            <Download className="w-3.5 h-3.5" /> Export CSV
+            <Download className="w-3.5 h-3.5" /> Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport('csv')}
+            className="px-2.5 py-1 border border-[var(--surface-border)] rounded text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] flex items-center gap-1 transition"
+          >
+            <Download className="w-3.5 h-3.5" /> CSV
           </button>
         </div>
       </div>

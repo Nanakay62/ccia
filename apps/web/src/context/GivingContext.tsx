@@ -22,10 +22,12 @@ import {
   convertLineToBaseCurrency,
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
+import { useTenant } from './TenantContext.js';
 import { useLedger } from './LedgerContext.js';
 import { useSync } from './SyncContext.js';
 import { useDemo } from './DemoContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { useOptionalCashbook } from './CashbookContext.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 
 export const SEED_MEMBERS: Member[] = [
   {
@@ -902,7 +904,8 @@ export const SEED_COUNTING_SHEETS: CountingSheet[] = [
     ],
     fundAllocations: [
       { fundId: 'fund-gen', fundName: 'General Fund', category: 'Tithe', amountPesewas: 580000n, currency: 'GHS' },
-      { fundId: 'fund-gen', fundName: 'General Fund', category: 'General Offering', amountPesewas: 600000n, currency: 'GHS' },
+      { fundId: 'fund-gen', fundName: 'General Fund', category: 'General Offering', amountPesewas: 400000n, currency: 'GHS' },
+      { fundId: 'fund-gen', fundName: 'General Fund', category: 'Seed Faith', amountPesewas: 200000n, currency: 'GHS' },
     ],
     firstCounterId: 'user-0003-counter',
     firstCounterName: 'Sister Grace Addo (Counter 1)',
@@ -961,30 +964,226 @@ export const GivingContext = createContext<GivingContextType | undefined>(undefi
 
 export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
+  const { activeChurchId, assertWritable } = useTenant();
   const { isDemoMode, demoDataset, demoResetKey, markDemoChanged } = useDemo();
-  const { addEntry } = useLedger();
+  const { addEntry, funds } = useLedger();
   const { enqueueItem } = useSync();
+  const cashbook = useOptionalCashbook();
+  const useSeedFallback = isDemoMode || isDefaultTenant(activeChurchId);
+  const loadedTenantRef = React.useRef({ churchId: activeChurchId, isDemo: isDemoMode });
 
   const [members, setMembers] = useState<Member[]>(() =>
-    loadFromStore('members', isDemoMode, isDemoMode ? (demoDataset.members as Member[]) : SEED_MEMBERS)
+    loadFromStore(
+      'members',
+      isDemoMode,
+      isDemoMode ? (demoDataset.members as Member[]) : useSeedFallback ? SEED_MEMBERS : [],
+      activeChurchId
+    )
   );
   const [pledges, setPledges] = useState<Pledge[]>(() =>
-    loadFromStore('pledges', isDemoMode, isDemoMode ? (demoDataset.pledges as Pledge[]) : SEED_PLEDGES)
+    loadFromStore(
+      'pledges',
+      isDemoMode,
+      isDemoMode ? (demoDataset.pledges as Pledge[]) : useSeedFallback ? SEED_PLEDGES : [],
+      activeChurchId
+    )
   );
   const [givingRecords, setGivingRecords] = useState<MemberGivingRecord[]>(() =>
-    loadFromStore('giving_records', isDemoMode, isDemoMode ? (demoDataset.givingRecords as MemberGivingRecord[]) : SEED_GIVING_RECORDS)
+    loadFromStore(
+      'giving_records',
+      isDemoMode,
+      isDemoMode ? (demoDataset.givingRecords as MemberGivingRecord[]) : useSeedFallback ? SEED_GIVING_RECORDS : [],
+      activeChurchId
+    )
   );
   const [countingSheets, setCountingSheets] = useState<CountingSheet[]>(() =>
-    loadFromStore('counting_sheets', isDemoMode, isDemoMode ? (demoDataset.countingSheets as CountingSheet[]) : SEED_COUNTING_SHEETS)
+    loadFromStore(
+      'counting_sheets',
+      isDemoMode,
+      isDemoMode ? (demoDataset.countingSheets as CountingSheet[]) : useSeedFallback ? SEED_COUNTING_SHEETS : [],
+      activeChurchId
+    )
   );
 
-  // Reload state from database partition on mode switch or demo reset (Section 5.1)
+  // Reload state from tenant-scoped database partition on tenant/mode switch or demo reset (BUG-01)
   React.useEffect(() => {
-    setMembers(loadFromStore('members', isDemoMode, isDemoMode ? (demoDataset.members as Member[]) : SEED_MEMBERS));
-    setPledges(loadFromStore('pledges', isDemoMode, isDemoMode ? (demoDataset.pledges as Pledge[]) : SEED_PLEDGES));
-    setGivingRecords(loadFromStore('giving_records', isDemoMode, isDemoMode ? (demoDataset.givingRecords as MemberGivingRecord[]) : SEED_GIVING_RECORDS));
-    setCountingSheets(loadFromStore('counting_sheets', isDemoMode, isDemoMode ? (demoDataset.countingSheets as CountingSheet[]) : SEED_COUNTING_SHEETS));
-  }, [isDemoMode, demoResetKey]);
+    loadedTenantRef.current = { churchId: activeChurchId, isDemo: isDemoMode };
+    setMembers(
+      loadFromStore(
+        'members',
+        isDemoMode,
+        isDemoMode ? (demoDataset.members as Member[]) : useSeedFallback ? SEED_MEMBERS : [],
+        activeChurchId
+      )
+    );
+    setPledges(
+      loadFromStore(
+        'pledges',
+        isDemoMode,
+        isDemoMode ? (demoDataset.pledges as Pledge[]) : useSeedFallback ? SEED_PLEDGES : [],
+        activeChurchId
+      )
+    );
+    setGivingRecords(
+      loadFromStore(
+        'giving_records',
+        isDemoMode,
+        isDemoMode ? (demoDataset.givingRecords as MemberGivingRecord[]) : useSeedFallback ? SEED_GIVING_RECORDS : [],
+        activeChurchId
+      )
+    );
+    setCountingSheets(
+      loadFromStore(
+        'counting_sheets',
+        isDemoMode,
+        isDemoMode ? (demoDataset.countingSheets as CountingSheet[]) : useSeedFallback ? SEED_COUNTING_SHEETS : [],
+        activeChurchId
+      )
+    );
+  }, [
+    isDemoMode,
+    demoResetKey,
+    activeChurchId,
+    useSeedFallback,
+    demoDataset.members,
+    demoDataset.pledges,
+    demoDataset.givingRecords,
+    demoDataset.countingSheets,
+  ]);
+
+  React.useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('members', isDemoMode, members, activeChurchId);
+  }, [members, isDemoMode, activeChurchId]);
+
+  React.useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('pledges', isDemoMode, pledges, activeChurchId);
+  }, [pledges, isDemoMode, activeChurchId]);
+
+  React.useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('giving_records', isDemoMode, givingRecords, activeChurchId);
+  }, [givingRecords, isDemoMode, activeChurchId]);
+
+  const mirrorCountingSheetToCashbook = useCallback(
+    (sheet: CountingSheet, journalEntryId: string, exchangeRateUsd?: string) => {
+      if (!cashbook) return;
+      const primaryFund = funds.find((f) => f.id === sheet.fundAllocations[0]?.fundId);
+      const fundId = primaryFund?.id || sheet.fundAllocations[0]?.fundId || 'fund-gen';
+      const fundCode = primaryFund?.code || 'GEN';
+      const createdAt = sheet.secondSignedAt || sheet.firstSignedAt || new Date().toISOString();
+      const baseDetails = `${sheet.serviceType} Counting Sheet (${sheet.sheetNumber})`;
+
+      if (sheet.totalCashGhsPesewas > 0n) {
+        cashbook.appendSubledgerEntry({
+          id: `cb-${sheet.id}-cash-ghs`,
+          branchId: sheet.branchId,
+          journalEntryId,
+          cashAccountId: 'ca-cash-ghs',
+          direction: 'RECEIPT',
+          entryDate: sheet.serviceDate,
+          refNumber: sheet.sheetNumber,
+          details: `${baseDetails} — Cash (GHS)`,
+          fundId,
+          fundCode,
+          counterpartAccountId: 'acct-4020',
+          counterpartAccountName: 'General Offerings',
+          category: sheet.serviceType,
+          amount: sheet.totalCashGhsPesewas,
+          amountGhs: sheet.totalCashGhsPesewas,
+          method: 'CASH',
+          linkedCountingSheetId: sheet.id,
+          source: 'COUNTING_SHEET',
+          isReversal: false,
+          createdBy: currentUser.fullName,
+          createdAt,
+        });
+      }
+
+      if (sheet.totalCashUsdCents > 0n) {
+        const rate = exchangeRateUsd || '15.5000';
+        const usdConv = convertLineToBaseCurrency(sheet.totalCashUsdCents, 'USD', rate);
+        cashbook.appendSubledgerEntry({
+          id: `cb-${sheet.id}-cash-usd`,
+          branchId: sheet.branchId,
+          journalEntryId,
+          cashAccountId: 'ca-cash-usd',
+          direction: 'RECEIPT',
+          entryDate: sheet.serviceDate,
+          refNumber: sheet.sheetNumber,
+          details: `${baseDetails} — Cash (USD)`,
+          fundId,
+          fundCode,
+          counterpartAccountId: 'acct-4020',
+          counterpartAccountName: 'General Offerings',
+          category: sheet.serviceType,
+          amount: sheet.totalCashUsdCents,
+          exchangeRate: rate,
+          amountGhs: usdConv.baseAmountGhs,
+          method: 'CASH',
+          linkedCountingSheetId: sheet.id,
+          source: 'COUNTING_SHEET',
+          isReversal: false,
+          createdBy: currentUser.fullName,
+          createdAt,
+        });
+      }
+
+      if (sheet.totalChequesGhsPesewas > 0n) {
+        cashbook.appendSubledgerEntry({
+          id: `cb-${sheet.id}-cheques`,
+          branchId: sheet.branchId,
+          journalEntryId,
+          cashAccountId: 'ca-bank-ghs',
+          direction: 'RECEIPT',
+          entryDate: sheet.serviceDate,
+          refNumber: sheet.sheetNumber,
+          details: `${baseDetails} — Cheques`,
+          fundId,
+          fundCode,
+          counterpartAccountId: 'acct-4020',
+          counterpartAccountName: 'General Offerings',
+          category: sheet.serviceType,
+          amount: sheet.totalChequesGhsPesewas,
+          amountGhs: sheet.totalChequesGhsPesewas,
+          method: 'CHEQUE',
+          linkedCountingSheetId: sheet.id,
+          source: 'COUNTING_SHEET',
+          isReversal: false,
+          createdBy: currentUser.fullName,
+          createdAt,
+        });
+      }
+
+      if (sheet.totalMomoGhsPesewas > 0n) {
+        cashbook.appendSubledgerEntry({
+          id: `cb-${sheet.id}-momo`,
+          branchId: sheet.branchId,
+          journalEntryId,
+          cashAccountId: 'ca-momo-ghs',
+          direction: 'RECEIPT',
+          entryDate: sheet.serviceDate,
+          refNumber: sheet.sheetNumber,
+          details: `${baseDetails} — MoMo`,
+          fundId,
+          fundCode,
+          counterpartAccountId: 'acct-4020',
+          counterpartAccountName: 'General Offerings',
+          category: sheet.serviceType,
+          amount: sheet.totalMomoGhsPesewas,
+          amountGhs: sheet.totalMomoGhsPesewas,
+          method: 'MOMO',
+          linkedCountingSheetId: sheet.id,
+          source: 'COUNTING_SHEET',
+          isReversal: false,
+          createdBy: currentUser.fullName,
+          createdAt,
+        });
+      }
+    },
+    [cashbook, currentUser.fullName, funds]
+  );
 
   const effectiveMembers = members;
   const effectivePledges = pledges;
@@ -993,6 +1192,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addMember = useCallback(
     (memberData: Omit<Member, 'id' | 'rowVersion'>) => {
+      assertWritable('Add member');
       const newMember: Member = {
         ...memberData,
         id: `mem-${Date.now()}`,
@@ -1011,11 +1211,12 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return newMember;
     },
-    [currentUser, enqueueItem]
+    [assertWritable, currentUser, enqueueItem]
   );
 
   const updateMember = useCallback(
     (id: string, updates: Partial<Member>) => {
+      assertWritable('Update member');
       setMembers((prev) =>
         prev.map((m) => {
           if (m.id === id) {
@@ -1034,11 +1235,12 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
       );
     },
-    [currentUser, enqueueItem]
+    [assertWritable, currentUser, enqueueItem]
   );
 
   const recordPledge = useCallback(
     (pledgeData: Omit<Pledge, 'id' | 'paidAmountPesewas' | 'status'>) => {
+      assertWritable('Record pledge');
       const newPledge: Pledge = {
         ...pledgeData,
         id: `pld-${Date.now()}`,
@@ -1048,11 +1250,12 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setPledges((prev) => [newPledge, ...prev]);
       return newPledge;
     },
-    []
+    [assertWritable]
   );
 
   const recordGiving = useCallback(
     (data: Omit<MemberGivingRecord, 'id' | 'receiptNumber' | 'createdAt'>) => {
+      assertWritable('Record member giving');
       const receiptNumber = `REC-${currentUser.devicePrefix}-${Date.now().toString().slice(-6)}`;
       const newRecord: MemberGivingRecord = {
         ...data,
@@ -1099,11 +1302,12 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return newRecord;
     },
-    [currentUser, enqueueItem]
+    [assertWritable, currentUser, enqueueItem]
   );
 
   const reverseGivingRecord = useCallback(
     (recordId: string, reason: string) => {
+      assertWritable('Reverse giving record');
       setGivingRecords((prev) =>
         prev.map((r) => {
           if (r.id === recordId) {
@@ -1119,7 +1323,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
       );
     },
-    [currentUser]
+    [assertWritable, currentUser]
   );
 
   const submitCountingSheet = useCallback(
@@ -1137,6 +1341,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       secondCounterName: string;
       exchangeRateUsd?: string;
     }) => {
+      assertWritable('Submit counting sheet');
       // 1. Verify two-counter sign-off
       const validation = validateTwoCounterSignOff(
         params.firstCounterId,
@@ -1196,13 +1401,14 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         exchangeRateUsd: params.exchangeRateUsd,
       });
 
-      // 3. Post to local Ledger
+      // 3. Post to local Ledger and mirror Cashbook subledger
       addEntry(entry);
+      mirrorCountingSheetToCashbook(sheet, entry.id, params.exchangeRateUsd);
 
       // 4. Update counting sheet state and save
       setCountingSheets((prev) => {
         const next = [{ ...sheet, journalEntryId: entry.id }, ...prev];
-        saveToStore('counting_sheets', isDemoMode, next);
+        saveToStore('counting_sheets', isDemoMode, next, activeChurchId);
         return next;
       });
 
@@ -1228,7 +1434,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { sheet, journalEntryId: entry.id };
     },
-    [currentUser, addEntry, enqueueItem, isDemoMode, markDemoChanged]
+    [assertWritable, currentUser, addEntry, mirrorCountingSheetToCashbook, enqueueItem, isDemoMode, markDemoChanged, activeChurchId]
   );
 
   const signDraftCountingSheet = useCallback(
@@ -1238,6 +1444,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       secondCounterName: string;
       exchangeRateUsd?: string;
     }) => {
+      assertWritable('Sign counting sheet');
       const existing = countingSheets.find((s) => s.id === params.sheetId);
       if (!existing) {
         throw new Error(`Counting sheet ${params.sheetId} not found`);
@@ -1269,12 +1476,13 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       addEntry(entry);
+      mirrorCountingSheetToCashbook(updatedSheet, entry.id, params.exchangeRateUsd);
 
       const nextSheets = countingSheets.map((s) =>
         s.id === params.sheetId ? { ...updatedSheet, journalEntryId: entry.id } : s
       );
       setCountingSheets(nextSheets);
-      saveToStore('counting_sheets', isDemoMode, nextSheets);
+      saveToStore('counting_sheets', isDemoMode, nextSheets, activeChurchId);
 
       if (isDemoMode) {
         markDemoChanged();
@@ -1297,7 +1505,7 @@ export const GivingProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { sheet: updatedSheet, journalEntryId: entry.id };
     },
-    [countingSheets, currentUser, addEntry, isDemoMode, markDemoChanged, enqueueItem]
+    [assertWritable, countingSheets, currentUser, addEntry, mirrorCountingSheetToCashbook, isDemoMode, markDemoChanged, enqueueItem, activeChurchId]
   );
 
   // Return giving records with donor names masked if current role lacks permission
@@ -1339,4 +1547,8 @@ export function useGiving(): GivingContextType {
     throw new Error('useGiving must be used within a GivingProvider');
   }
   return context;
+}
+
+export function useOptionalGiving(): GivingContextType | null {
+  return useContext(GivingContext) ?? null;
 }

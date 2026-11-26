@@ -7,7 +7,7 @@
  * 4. Controlled payment details for vendors, staff, and members (Spec Section C4).
  */
 
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
 import type {
   Role,
   Currency,
@@ -36,7 +36,8 @@ import {
   approveControlledDetailChange,
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { useTenant } from './TenantContext.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 
 interface ApprovalContextType {
   // Matrix versions
@@ -202,10 +203,12 @@ const SEED_CONTROLLED_CHANGES: ControlledPaymentDetailChange[] = [
 
 export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
+  const { activeChurchId, assertWritable } = useTenant();
+  const useSeedFallback = isDefaultTenant(activeChurchId);
 
   // Matrix versions
   const [matrixVersions, setMatrixVersions] = useState<ApprovalMatrixVersion[]>(() =>
-    loadFromStore('approval_matrix_versions', false, [INITIAL_APPROVAL_MATRIX_VERSION])
+    loadFromStore('approval_matrix_versions', false, [INITIAL_APPROVAL_MATRIX_VERSION], activeChurchId)
   );
 
   const activeMatrixVersion = useMemo(() => {
@@ -214,18 +217,43 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Approval requests
   const [approvalRequests, setApprovalRequests] = useState<Record<string, ApprovalRequest>>(() =>
-    loadFromStore('approval_requests', false, SEED_REQUESTS)
+    loadFromStore('approval_requests', false, useSeedFallback ? SEED_REQUESTS : {}, activeChurchId)
   );
 
   // SoD Exceptions
   const [sodExceptions, setSodExceptions] = useState<SodExceptionRecord[]>(() =>
-    loadFromStore('sod_exceptions', false, SEED_SOD_EXCEPTIONS)
+    loadFromStore('sod_exceptions', false, useSeedFallback ? SEED_SOD_EXCEPTIONS : [], activeChurchId)
   );
 
   // Controlled Details Changes
   const [controlledChanges, setControlledChanges] = useState<ControlledPaymentDetailChange[]>(() =>
-    loadFromStore('controlled_detail_changes', false, SEED_CONTROLLED_CHANGES)
+    loadFromStore(
+      'controlled_detail_changes',
+      false,
+      useSeedFallback ? SEED_CONTROLLED_CHANGES : [],
+      activeChurchId
+    )
   );
+
+  useEffect(() => {
+    setMatrixVersions(
+      loadFromStore('approval_matrix_versions', false, [INITIAL_APPROVAL_MATRIX_VERSION], activeChurchId)
+    );
+    setApprovalRequests(
+      loadFromStore('approval_requests', false, useSeedFallback ? SEED_REQUESTS : {}, activeChurchId)
+    );
+    setSodExceptions(
+      loadFromStore('sod_exceptions', false, useSeedFallback ? SEED_SOD_EXCEPTIONS : [], activeChurchId)
+    );
+    setControlledChanges(
+      loadFromStore(
+        'controlled_detail_changes',
+        false,
+        useSeedFallback ? SEED_CONTROLLED_CHANGES : [],
+        activeChurchId
+      )
+    );
+  }, [activeChurchId, useSeedFallback]);
 
   // Get request by entity ID
   const getRequestForEntity = useCallback(
@@ -247,6 +275,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       requesterUserName: string;
       requesterRole: Role;
     }): ApprovalRequest => {
+      assertWritable('Initialize approval request');
       const newReq = createApprovalRequest({
         id: `app-${params.entityId}`,
         transactionType: params.transactionType,
@@ -262,13 +291,13 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setApprovalRequests((prev) => {
         const next = { ...prev, [params.entityId]: newReq };
-        saveToStore('approval_requests', false, next);
+        saveToStore('approval_requests', false, next, activeChurchId);
         return next;
       });
 
       return newReq;
     },
-    [activeMatrixVersion]
+    [assertWritable, activeMatrixVersion, activeChurchId]
   );
 
   // Process approval step
@@ -277,6 +306,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       entityId: string,
       comments?: string
     ): { success: boolean; error?: string; isFullyApproved: boolean; request: ApprovalRequest } => {
+      assertWritable('Process approval step');
       const existing = approvalRequests[entityId];
       if (!existing) {
         throw new Error(`Approval request for entity ${entityId} not found.`);
@@ -305,7 +335,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         setSodExceptions((prev) => {
           const next = [exc, ...prev];
-          saveToStore('sod_exceptions', false, next);
+          saveToStore('sod_exceptions', false, next, activeChurchId);
           return next;
         });
 
@@ -329,7 +359,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setApprovalRequests((prev) => {
         const next = { ...prev, [entityId]: updated };
-        saveToStore('approval_requests', false, next);
+        saveToStore('approval_requests', false, next, activeChurchId);
         return next;
       });
 
@@ -339,12 +369,13 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         request: updated,
       };
     },
-    [approvalRequests, currentUser]
+    [assertWritable, approvalRequests, currentUser, activeChurchId]
   );
 
   // Propose matrix
   const proposeNewMatrix = useCallback(
     (rules: ApprovalMatrixRule[], effectiveFrom: string) => {
+      assertWritable('Propose approval matrix');
       const proposed = proposeApprovalMatrix({
         currentVersion: activeMatrixVersion.version,
         rules,
@@ -355,16 +386,17 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setMatrixVersions((prev) => {
         const next = [proposed, ...prev];
-        saveToStore('approval_matrix_versions', false, next);
+        saveToStore('approval_matrix_versions', false, next, activeChurchId);
         return next;
       });
     },
-    [activeMatrixVersion, currentUser]
+    [assertWritable, activeMatrixVersion, currentUser, activeChurchId]
   );
 
   // Approve matrix
   const approveProposedMatrix = useCallback(
     (versionNumber: number) => {
+      assertWritable('Approve proposed approval matrix');
       const target = matrixVersions.find((v) => v.version === versionNumber);
       if (!target) return;
 
@@ -380,11 +412,11 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (v.status === 'ACTIVE') return { ...v, status: 'ARCHIVED' as const };
           return v;
         });
-        saveToStore('approval_matrix_versions', false, next);
+        saveToStore('approval_matrix_versions', false, next, activeChurchId);
         return next;
       });
     },
-    [matrixVersions, currentUser]
+    [assertWritable, matrixVersions, currentUser, activeChurchId]
   );
 
   // Check SoD rule
@@ -414,6 +446,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       overrideReason: string;
       details: string;
     }): { success: boolean; error?: string } => {
+      assertWritable('Execute Treasurer SoD override');
       const check = canTreasurerOverrideSod({
         actorUserId: currentUser.id,
         actorRole: currentUser.role,
@@ -440,13 +473,13 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setSodExceptions((prev) => {
         const next = [exc, ...prev];
-        saveToStore('sod_exceptions', false, next);
+        saveToStore('sod_exceptions', false, next, activeChurchId);
         return next;
       });
 
       return { success: true };
     },
-    [currentUser]
+    [assertWritable, currentUser, activeChurchId]
   );
 
   // Controlled detail changes
@@ -477,6 +510,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       oldValue: string;
       newValue: string;
     }): ControlledPaymentDetailChange => {
+      assertWritable('Submit controlled payment detail change');
       const newChange = createControlledDetailChange({
         ...params,
         changedByUserId: currentUser.id,
@@ -485,17 +519,18 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setControlledChanges((prev) => {
         const next = [newChange, ...prev];
-        saveToStore('controlled_detail_changes', false, next);
+        saveToStore('controlled_detail_changes', false, next, activeChurchId);
         return next;
       });
 
       return newChange;
     },
-    [currentUser]
+    [assertWritable, currentUser, activeChurchId]
   );
 
   const approveDetailChange = useCallback(
     (changeId: string): { success: boolean; error?: string } => {
+      assertWritable('Approve controlled payment detail change');
       const target = controlledChanges.find((c) => c.id === changeId);
       if (!target) return { success: false, error: 'Change record not found' };
 
@@ -509,7 +544,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         setControlledChanges((prev) => {
           const next = prev.map((c) => (c.id === changeId ? approved : c));
-          saveToStore('controlled_detail_changes', false, next);
+          saveToStore('controlled_detail_changes', false, next, activeChurchId);
           return next;
         });
 
@@ -521,7 +556,7 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       }
     },
-    [controlledChanges, currentUser]
+    [assertWritable, controlledChanges, currentUser, activeChurchId]
   );
 
   const value = {

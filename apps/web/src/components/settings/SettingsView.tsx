@@ -29,9 +29,11 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
+import { useTenant } from '../../context/TenantContext.js';
 import { useLedger } from '../../context/LedgerContext.js';
 import { useSync } from '../../context/SyncContext.js';
 import { useDemo } from '../../context/DemoContext.js';
+import { exportReportToExcel, generateCsv, downloadCsv } from '../../utils/exports/index.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { ToastContext } from '../../context/ToastContext.js';
 import { useApprovals } from '../../context/ApprovalContext.js';
@@ -40,6 +42,7 @@ import { defaultChurchSettings, formatDate } from '../../config/churchSettings.j
 import {
   getMonthName,
   canApproveMfaReset,
+  hasPermission,
   type Role,
   type UserMfaRecord,
   type MfaResetRequest,
@@ -69,11 +72,22 @@ export type SettingsTab =
 interface ManagedUser {
   id: string;
   name: string;
+  email?: string;
   role: string;
+  team?: string;
   status: 'Active' | 'Deactivated';
   lastActive: string;
   devices: string[];
 }
+
+const DEFAULT_TEAM_OPTIONS = [
+  'Counting Team',
+  'Finance & Accounting (Chief Accountant)',
+  'Administration & Voucher Prep',
+  'Executive Leadership (The Bishop)',
+  'Department Heads',
+  'Audit & Compliance',
+] as const;
 
 export const SettingsView: React.FC = () => {
   const {
@@ -90,11 +104,22 @@ export const SettingsView: React.FC = () => {
     signOutEverywhereAction,
     triggerReAuth,
     signUpOnline,
+    registerTeamMemberLogin,
   } = useAuth();
+  const {
+    activeChurch,
+    updateChurchBranding,
+    churchOfficers,
+    addChurchTeamMember,
+    updateChurchTeamMemberRole,
+    toggleChurchTeamMemberActive,
+  } = useTenant();
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteFullName, setInviteFullName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<Role>('Finance Secretary');
+  const [inviteRole, setInviteRole] = useState<Role>('Counter');
+  const [inviteTeam, setInviteTeam] = useState<string>('Counting Team');
+  const [inviteCustomTeam, setInviteCustomTeam] = useState('');
   const [inviteTempPassword, setInviteTempPassword] = useState('Church2026!');
   const [isSubmittingInvite, setIsSubmittingInvite] = useState(false);
   const [isMfaEnrollmentOpen, setIsMfaEnrollmentOpen] = useState(false);
@@ -150,77 +175,103 @@ export const SettingsView: React.FC = () => {
   const [proposeNotes, setProposeNotes] = useState('');
   const [editingRules, setEditingRules] = useState<ApprovalMatrixRule[]>([]);
 
-  // Tab 1: Users & Roles state
-  const [userList, setUserList] = useState<ManagedUser[]>([
-    {
-      id: 'usr-001',
-      name: 'Kofi Mensah',
-      role: 'Treasurer',
-      status: 'Active',
-      lastActive: '02 Nov 2026, 14:10',
-      devices: ['DEV-TR-01'],
-    },
-    {
-      id: 'usr-002',
-      name: 'Akosua Osei',
-      role: 'Finance Secretary',
-      status: 'Active',
-      lastActive: '02 Nov 2026, 13:45',
-      devices: ['DEV-FS-01'],
-    },
-    {
-      id: 'usr-003',
-      name: 'Rev. Emmanuel Addo',
-      role: 'Pastor / Elder',
-      status: 'Active',
-      lastActive: '01 Nov 2026, 16:20',
-      devices: ['DEV-PE-01'],
-    },
-    {
-      id: 'usr-004',
-      name: 'Kwame Boateng',
-      role: 'Counter',
-      status: 'Active',
-      lastActive: '01 Nov 2026, 12:30',
-      devices: ['DEV-CS-01'],
-    },
-    {
-      id: 'usr-005',
-      name: 'Abena Poku',
-      role: 'Counter',
-      status: 'Active',
-      lastActive: '01 Nov 2026, 12:30',
-      devices: ['DEV-CS-02'],
-    },
-    {
-      id: 'usr-006',
-      name: 'Justice Appiah, CA',
-      role: 'Auditor',
-      status: 'Active',
-      lastActive: '30 Oct 2026, 17:00',
-      devices: ['DEV-AU-01'],
-    },
-    {
-      id: 'usr-007',
-      name: 'Yaw Kwarteng',
-      role: 'Department Head',
-      status: 'Active',
-      lastActive: '29 Oct 2026, 11:15',
-      devices: ['DEV-DH-01'],
-    },
-    {
-      id: 'usr-008',
-      name: 'Kwabena Acheampong',
-      role: 'Administrator',
-      status: 'Active',
-      lastActive: '02 Nov 2026, 09:00',
-      devices: ['DEV-AD-01'],
-    },
-  ]);
+  // Tab 1: Users & Roles state synced with active church roster
+  const buildUserListForChurch = React.useCallback((): ManagedUser[] => {
+    const officers = churchOfficers[activeChurch.id] || [];
+    if (officers.length > 0) {
+      return officers.map((o) => ({
+        id: o.id,
+        name: o.fullName,
+        email: o.email,
+        role: o.role,
+        team: o.team || 'General Team',
+        status: o.isActive ? ('Active' as const) : ('Deactivated' as const),
+        lastActive: o.lastLoginAt,
+        devices: o.devices ? [...o.devices] : ['Pending first device sign-in'],
+      }));
+    }
+    if (activeChurch.id !== '00000000-0000-0000-0000-000000000001') {
+      return [];
+    }
+    return [
+      {
+        id: 'user-0001-treasurer',
+        name: "Agnes De'Graft Dickson",
+        email: 'agnes.dickson@calvarycrystal.org',
+        role: 'Treasurer',
+        team: 'Finance & Accounting (Chief Accountant)',
+        status: 'Active',
+        lastActive: '16 Nov 2026, 08:15',
+        devices: ['DEV-TR-01'],
+      },
+      {
+        id: 'user-0005-pastor',
+        name: 'Bishop Emmanuel Dankyi Anane',
+        email: 'bishop.anane@calvarycrystal.org',
+        role: 'Pastor / Elder',
+        team: 'Executive Leadership (The Bishop)',
+        status: 'Active',
+        lastActive: '15 Nov 2026, 18:20',
+        devices: ['DEV-PE-01'],
+      },
+      {
+        id: 'user-0002-finsec',
+        name: 'Rev. Diana',
+        email: 'rev.diana@calvarycrystal.org',
+        role: 'Finance Secretary',
+        team: 'Administration & Voucher Prep',
+        status: 'Active',
+        lastActive: '15 Nov 2026, 16:30',
+        devices: ['DEV-FS-01'],
+      },
+      {
+        id: 'user-0003-counter1',
+        name: 'Andrew Boafo Afari',
+        email: 'andrew.afari@calvarycrystal.org',
+        role: 'Counter',
+        team: 'Counting Team',
+        status: 'Active',
+        lastActive: '15 Nov 2026, 12:10',
+        devices: ['DEV-CS-01'],
+      },
+      {
+        id: 'user-0004-counter2',
+        name: 'Mrs. Verity Boafo Afari',
+        email: 'verity.afari@calvarycrystal.org',
+        role: 'Counter',
+        team: 'Counting Team',
+        status: 'Active',
+        lastActive: '15 Nov 2026, 12:10',
+        devices: ['DEV-CS-02'],
+      },
+      {
+        id: 'user-0009-counter3',
+        name: 'Mrs. Dora Annan',
+        email: 'dora.annan@calvarycrystal.org',
+        role: 'Counter',
+        team: 'Counting Team',
+        status: 'Active',
+        lastActive: '15 Nov 2026, 12:10',
+        devices: ['DEV-CS-03'],
+      },
+    ];
+  }, [activeChurch.id, churchOfficers]);
+
+  const [userList, setUserList] = useState<ManagedUser[]>(() => buildUserListForChurch());
+
+  React.useEffect(() => {
+    setUserList(buildUserListForChurch());
+  }, [buildUserListForChurch]);
   const [userSearch, setUserSearch] = useState('');
+  const [teamFilter, setTeamFilter] = useState<string>('ALL');
   const [selectedUserForRoleChange, setSelectedUserForRoleChange] = useState<ManagedUser | null>(null);
   const [newRoleValue, setNewRoleValue] = useState('');
+  const [newTeamValue, setNewTeamValue] = useState('');
   const [roleChangeReason, setRoleChangeReason] = useState('');
+
+  const canManageTeam =
+    hasPermission(currentUser.role, 'admin:manage_users') ||
+    currentUser.isSuperAdmin;
 
   // Security events & Anti-tampering (Spec Section C5 & C6)
   const {
@@ -281,60 +332,75 @@ export const SettingsView: React.FC = () => {
     setAckReasonInput('');
   };
 
-  const handleExportSecurityEventsCsv = () => {
+  const handleExportSecurityEvents = async (format: 'excel' | 'csv') => {
     if (!exportSecPurpose.trim()) {
       showToast('Please specify a purpose for this security export', 'error');
       return;
     }
 
-    const headers = [
-      'ID',
-      'Timestamp',
-      'Event Type',
-      'Category',
-      'Severity',
-      'Actor',
-      'Role',
-      'Device',
-      'IP Address',
-      'Description',
-      'Status',
+    const today = new Date().toISOString().slice(0, 10);
+    const columns = [
+      { header: 'Event ID', key: 'id', width: 18 },
+      { header: 'Timestamp', key: 'timestamp', width: 22 },
+      { header: 'Event Type', key: 'eventType', width: 22 },
+      { header: 'Category', key: 'category', width: 16 },
+      { header: 'Severity', key: 'severity', width: 12 },
+      { header: 'Actor', key: 'actorName', width: 24 },
+      { header: 'Role', key: 'actorRole', width: 18 },
+      { header: 'Device', key: 'deviceId', width: 16 },
+      { header: 'IP Address', key: 'ipAddress', width: 16 },
+      { header: 'Description', key: 'description', width: 40 },
+      { header: 'Status', key: 'status', width: 24 },
     ];
+    const data = filteredSecurityEvents.map((ev: SecurityEvent) => ({
+      id: ev.id,
+      timestamp: ev.timestamp,
+      eventType: ev.eventType,
+      category: ev.category,
+      severity: ev.severity,
+      actorName: ev.actorName,
+      actorRole: ev.actorRole,
+      deviceId: ev.deviceId,
+      ipAddress: ev.ipAddress,
+      description: ev.description,
+      status: ev.acknowledgedAt ? `Acknowledged by ${ev.acknowledgedBy || 'Leadership'}` : 'Unacknowledged',
+    }));
 
-    const rows = filteredSecurityEvents.map((ev: SecurityEvent) => [
-      ev.id,
-      ev.timestamp,
-      ev.eventType,
-      ev.category,
-      ev.severity,
-      ev.actorName,
-      ev.actorRole,
-      ev.deviceId,
-      ev.ipAddress,
-      ev.description.replace(/"/g, '""'),
-      ev.acknowledgedAt ? `Acknowledged by ${ev.acknowledgedBy || 'Leadership'}` : 'Unacknowledged',
-    ]);
-
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r: string[]) => r.map((c: string) => `"${c}"`).join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `security_events_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (format === 'excel') {
+      await exportReportToExcel({
+        filename: `security_events_${today}.xlsx`,
+        sheetName: 'Security Events',
+        reportTitle: 'Security & Governance Events Log',
+        churchName: activeChurch.name,
+        branchName: activeChurch.shortName,
+        periodText: `As at ${today}`,
+        currency: 'GHS',
+        columns,
+        data,
+        summaryRows: [{ label: 'Total Security Events', value: String(filteredSecurityEvents.length) }],
+        disclosureFootnote: `Exported by ${currentUser.fullName} • Purpose: ${exportSecPurpose.trim()}`,
+      });
+    } else {
+      downloadCsv(
+        `security_events_${today}.csv`,
+        generateCsv(
+          columns.map((c) => c.header),
+          data.map((row) => columns.map((c) => String(row[c.key as keyof typeof row] ?? '')))
+        )
+      );
+    }
 
     logSecurityEvent({
       eventType: 'GIVING_DATA_EXPORTED',
-      description: `Security events export (${filteredSecurityEvents.length} records). Purpose: ${exportSecPurpose.trim()}`,
-      metadata: { count: filteredSecurityEvents.length, purpose: exportSecPurpose.trim() },
+      description: `Security events ${format.toUpperCase()} export (${filteredSecurityEvents.length} records). Purpose: ${exportSecPurpose.trim()}`,
+      metadata: { count: filteredSecurityEvents.length, purpose: exportSecPurpose.trim(), format },
     });
 
     setIsExportSecModalOpen(false);
-    showToast(`Security events log exported (${filteredSecurityEvents.length} records)`, 'success');
+    showToast(
+      `Security events log exported to ${format === 'excel' ? 'Excel' : 'CSV'} (${filteredSecurityEvents.length} records)`,
+      'success'
+    );
   };
 
   const handleRunSandboxBackupVerification = async () => {
@@ -452,14 +518,19 @@ export const SettingsView: React.FC = () => {
   const [restoreConfirmationText, setRestoreConfirmationText] = useState('');
   const [isExecutingRestore, setIsExecutingRestore] = useState(false);
 
-  // Tab 5: Church Profile state
+  // Tab 5: Church Profile & White-Label Branding state
   const [churchProfile, setChurchProfile] = useState({
-    churchName: defaultChurchSettings.churchName,
+    churchName: activeChurch.name || defaultChurchSettings.churchName,
     branchName: defaultChurchSettings.branchName,
-    address: defaultChurchSettings.address,
-    phone: defaultChurchSettings.phone,
-    email: defaultChurchSettings.email,
-    taxRegNumber: defaultChurchSettings.taxRegNumber,
+    shortName: activeChurch.shortName || defaultChurchSettings.shortName,
+    slug: activeChurch.slug || 'calvary-crystal',
+    primaryColor: activeChurch.primaryColor || '#1e4620',
+    logoUrl: activeChurch.logoUrl || '',
+    reportHeaderText: activeChurch.reportHeaderText || defaultChurchSettings.address,
+    address: activeChurch.address || defaultChurchSettings.address,
+    phone: activeChurch.phone || defaultChurchSettings.phone,
+    email: activeChurch.email || defaultChurchSettings.email,
+    taxRegNumber: activeChurch.taxRegNumber || defaultChurchSettings.taxRegNumber,
     reportingCurrency: defaultChurchSettings.reportingCurrency,
   });
 
@@ -533,6 +604,7 @@ export const SettingsView: React.FC = () => {
   const handleOpenRoleModal = (user: ManagedUser) => {
     setSelectedUserForRoleChange(user);
     setNewRoleValue(user.role);
+    setNewTeamValue(user.team || 'Counting Team');
     setRoleChangeReason('');
   };
 
@@ -603,12 +675,14 @@ export const SettingsView: React.FC = () => {
     if (!selectedUserForRoleChange || !roleChangeReason.trim()) return;
     const targetUser = selectedUserForRoleChange;
     const roleVal = newRoleValue;
+    const teamVal = newTeamValue.trim() || targetUser.team || 'General Team';
     const reasonText = roleChangeReason;
 
     triggerReAuth('CHANGE_USER_ROLE', () => {
+      updateChurchTeamMemberRole(targetUser.id, roleVal, teamVal, reasonText);
       setUserList((prev) =>
         prev.map((u) =>
-          u.id === targetUser.id ? { ...u, role: roleVal } : u
+          u.id === targetUser.id ? { ...u, role: roleVal, team: teamVal } : u
         )
       );
       enqueueItem({
@@ -619,17 +693,19 @@ export const SettingsView: React.FC = () => {
           action: 'CHANGE_USER_ROLE',
           targetUser: targetUser.name,
           newRole: roleVal,
+          newTeam: teamVal,
           reason: reasonText,
           performedBy: currentUser.fullName,
         },
         deviceId: currentUser.deviceId || 'DEV-01',
       });
-      showToast(`Role change submitted for ${targetUser.name} (pending server confirmation)`, 'success');
+      showToast(`Role & team updated for ${targetUser.name}`, 'success');
       setSelectedUserForRoleChange(null);
     });
   };
 
   const handleToggleDeactivate = (userId: string) => {
+    toggleChurchTeamMemberActive(userId);
     setUserList((prev) =>
       prev.map((u) => {
         if (u.id === userId) {
@@ -655,10 +731,19 @@ export const SettingsView: React.FC = () => {
 
   const handleOnboardOfficer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageTeam) {
+      showToast('Only the Chief Accountant or Administrator can add team members.', 'error');
+      return;
+    }
     if (!inviteFullName.trim() || !inviteEmail.trim()) {
       showToast('Please provide officer name and email', 'error');
       return;
     }
+
+    const chosenTeam =
+      inviteTeam === '__CUSTOM__'
+        ? inviteCustomTeam.trim() || 'Special Committee'
+        : inviteTeam;
 
     setIsSubmittingInvite(true);
     try {
@@ -675,11 +760,31 @@ export const SettingsView: React.FC = () => {
         }
       }
 
-      // Add to local officer list
-      const newUser: ManagedUser = {
-        id: `usr-${Date.now()}`,
-        name: inviteFullName.trim(),
+      const persistedOfficer = addChurchTeamMember({
+        churchId: activeChurch.id,
+        fullName: inviteFullName.trim(),
+        email: inviteEmail.trim(),
         role: inviteRole,
+        team: chosenTeam,
+      });
+
+      registerTeamMemberLogin({
+        id: persistedOfficer.id,
+        churchId: activeChurch.id,
+        churchSlug: activeChurch.slug,
+        churchName: activeChurch.name,
+        fullName: inviteFullName.trim(),
+        email: inviteEmail.trim(),
+        password: inviteTempPassword.trim(),
+        role: inviteRole,
+      });
+
+      const newUser: ManagedUser = {
+        id: persistedOfficer.id,
+        name: inviteFullName.trim(),
+        email: inviteEmail.trim().toLowerCase(),
+        role: inviteRole,
+        team: chosenTeam,
         status: 'Active',
         lastActive: 'Just onboarded',
         devices: ['Pending first device sign-in'],
@@ -689,15 +794,19 @@ export const SettingsView: React.FC = () => {
 
       logSecurityEvent({
         eventType: 'DEVICE_ENROLLED' as any,
-        description: `Officer ${inviteFullName.trim()} onboarded as ${inviteRole} by ${currentUser.fullName}.`,
+        description: `Officer ${inviteFullName.trim()} onboarded to ${chosenTeam} (${inviteRole}) by ${currentUser.fullName}.`,
         severity: 'MEDIUM',
-        metadata: { email: inviteEmail.trim(), role: inviteRole },
+        metadata: { email: inviteEmail.trim(), role: inviteRole, team: chosenTeam },
       });
 
-      showToast(`Officer ${inviteFullName.trim()} onboarded as ${inviteRole}. Credentials active.`, 'success');
+      showToast(
+        `${inviteFullName.trim()} added to ${chosenTeam} as ${inviteRole}. Credentials active.`,
+        'success'
+      );
       setIsInviteModalOpen(false);
       setInviteFullName('');
       setInviteEmail('');
+      setInviteCustomTeam('');
       setInviteTempPassword('Church2026!');
     } finally {
       setIsSubmittingInvite(false);
@@ -825,18 +934,29 @@ export const SettingsView: React.FC = () => {
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
+    updateChurchBranding(activeChurch.id, {
+      name: churchProfile.churchName,
+      shortName: churchProfile.shortName,
+      slug: churchProfile.slug,
+      primaryColor: churchProfile.primaryColor,
+      logoUrl: churchProfile.logoUrl || null,
+      reportHeaderText: churchProfile.reportHeaderText,
+      address: churchProfile.address,
+      phone: churchProfile.phone,
+      email: churchProfile.email,
+    });
     enqueueItem({
       entityType: 'AUDIT_LOG',
       entityId: `aud-${Date.now()}`,
       action: 'UPDATE_MEMBER',
       payload: {
         action: 'UPDATE_CHURCH_PROFILE',
-        details: 'Church identity and contact settings updated',
+        details: 'Church white-label branding and contact settings updated',
         performedBy: currentUser.fullName,
       },
       deviceId: currentUser.deviceId || 'DEV-01',
     });
-    showToast('Church profile settings saved successfully', 'success');
+    showToast('Church profile & white-label branding saved successfully', 'success');
   };
 
   const handleSaveRate = () => {
@@ -854,9 +974,22 @@ export const SettingsView: React.FC = () => {
     showToast(`Exchange rate updated to 1 USD = ${newExchangeRate} GHS`, 'success');
   };
 
+  const availableTeams = useMemo(() => {
+    const set = new Set<string>(DEFAULT_TEAM_OPTIONS);
+    for (const u of userList) {
+      if (u.team) set.add(u.team);
+    }
+    return Array.from(set);
+  }, [userList]);
+
   const filteredUsers = userList.filter((u) => {
+    if (teamFilter !== 'ALL' && (u.team || 'General Team') !== teamFilter) return false;
     const q = userSearch.toLowerCase();
-    return u.name.toLowerCase().includes(q) || u.role.toLowerCase().includes(q);
+    return (
+      u.name.toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q) ||
+      (u.team || '').toLowerCase().includes(q)
+    );
   });
 
   const filteredAudit = auditEntries.filter((a) => {
@@ -928,17 +1061,30 @@ export const SettingsView: React.FC = () => {
         <div className="space-y-6">
           {/* Search bar & Invite */}
           <div className="p-4 rounded-[var(--radius)] bg-[var(--surface-card)] border border-[var(--surface-border)] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search by name or role..."
+                  placeholder="Search by name, team, or role..."
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   className="pl-9 pr-3 py-1.5 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] w-64"
                 />
               </div>
+              <select
+                aria-label="Filter by team"
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                className="px-3 py-1.5 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+              >
+                <option value="ALL">All teams ({userList.length})</option>
+                {availableTeams.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -948,13 +1094,16 @@ export const SettingsView: React.FC = () => {
                 <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
                 <span>Configure two-step verification</span>
               </button>
-              <button
-                onClick={() => setIsInviteModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1e3a2f] hover:bg-[#162a22] text-white text-[13px] font-semibold rounded-[var(--radius-sm)] transition cursor-pointer shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Onboard officer</span>
-              </button>
+              {canManageTeam && (
+                <button
+                  type="button"
+                  onClick={() => setIsInviteModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1e3a2f] hover:bg-[#162a22] text-white text-[13px] font-semibold rounded-[var(--radius-sm)] transition cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add team member</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -964,6 +1113,7 @@ export const SettingsView: React.FC = () => {
               <thead>
                 <tr className="border-b border-[var(--surface-border)] text-[var(--text-muted)] font-semibold text-left">
                   <th className="py-2.5 px-3">Name</th>
+                  <th className="py-2.5 px-3">Team</th>
                   <th className="py-2.5 px-3">Role</th>
                   <th className="py-2.5 px-3">Two-step sign-in</th>
                   <th className="py-2.5 px-3">Status</th>
@@ -978,7 +1128,15 @@ export const SettingsView: React.FC = () => {
                   return (
                     <tr key={u.id} className="hover:bg-[var(--surface-subtle)] transition">
                       <td className="py-2.5 px-3 font-semibold text-[var(--text-primary)]">
-                        {u.name}
+                        <div>{u.name}</div>
+                        {u.email && (
+                          <div className="text-[11px] font-normal text-[var(--text-muted)]">
+                            {u.email}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-secondary)]">
+                        {u.team || 'General Team'}
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-secondary)] font-medium">
                         {u.role}
@@ -1027,18 +1185,22 @@ export const SettingsView: React.FC = () => {
                             Set up 2FA
                           </button>
                         )}
-                        <button
-                          onClick={() => handleOpenRoleModal(u)}
-                          className="text-[var(--accent)] hover:underline font-semibold text-[13px]"
-                        >
-                          Change role
-                        </button>
-                        <button
-                          onClick={() => handleToggleDeactivate(u.id)}
-                          className="text-[var(--text-muted)] hover:text-[var(--text-primary)] text-[13px]"
-                        >
-                          {u.status === 'Active' ? 'Deactivate' : 'Activate'}
-                        </button>
+                        {canManageTeam && (
+                          <>
+                            <button
+                              onClick={() => handleOpenRoleModal(u)}
+                              className="text-[var(--accent)] hover:underline font-semibold text-[13px]"
+                            >
+                              Change role
+                            </button>
+                            <button
+                              onClick={() => handleToggleDeactivate(u.id)}
+                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] text-[13px]"
+                            >
+                              {u.status === 'Active' ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -2353,6 +2515,82 @@ export const SettingsView: React.FC = () => {
                 />
               </div>
             </div>
+
+            {/* White-Label Tenant Branding Section */}
+            <div className="pt-3 border-t border-[var(--surface-border)] space-y-3">
+              <h4 className="text-[13px] font-bold text-[var(--text-primary)]">
+                White-Label Branding &amp; Custom PWA Identity
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
+                    Short Name (Phone Icon)
+                  </label>
+                  <input
+                    type="text"
+                    value={churchProfile.shortName}
+                    onChange={(e) => setChurchProfile({ ...churchProfile, shortName: e.target.value })}
+                    className="w-full text-[13px] px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
+                    Login Slug (/c/slug)
+                  </label>
+                  <input
+                    type="text"
+                    value={churchProfile.slug}
+                    onChange={(e) => setChurchProfile({ ...churchProfile, slug: e.target.value })}
+                    className="w-full text-[13px] px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
+                    Primary Brand Color
+                  </label>
+                  <input
+                    type="color"
+                    value={churchProfile.primaryColor}
+                    onChange={(e) => setChurchProfile({ ...churchProfile, primaryColor: e.target.value })}
+                    className="h-9 w-full rounded border border-[var(--surface-border)] cursor-pointer"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
+                    Upload Church Logo (cached offline)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onloadend = () => {
+                        if (typeof reader.result === 'string') {
+                          setChurchProfile((prev) => ({ ...prev, logoUrl: reader.result as string }));
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                    className="w-full text-[12px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1">
+                    Print Letterhead Subtitle
+                  </label>
+                  <input
+                    type="text"
+                    value={churchProfile.reportHeaderText}
+                    onChange={(e) => setChurchProfile({ ...churchProfile, reportHeaderText: e.target.value })}
+                    className="w-full text-[13px] px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)]"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="pt-2">
@@ -2887,14 +3125,25 @@ export const SettingsView: React.FC = () => {
                   onChange={(e) => setNewRoleValue(e.target.value)}
                   className="w-full px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
                 >
-                  <option value="Treasurer">Treasurer</option>
-                  <option value="Finance Secretary">Finance Secretary</option>
-                  <option value="Pastor / Elder">Pastor / Elder</option>
+                  <option value="Treasurer">Chief Accountant / Treasurer (Full Access)</option>
+                  <option value="Finance Secretary">Administrator / Finance Secretary</option>
+                  <option value="Pastor / Elder">Bishop / Pastor / Elder</option>
                   <option value="Counter">Counter</option>
                   <option value="Department Head">Department Head</option>
                   <option value="Auditor">Auditor</option>
-                  <option value="Administrator">Administrator</option>
+                  <option value="Admin">IT Administrator</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block font-medium text-[var(--text-secondary)] mb-1">Assigned team</label>
+                <input
+                  type="text"
+                  value={newTeamValue}
+                  onChange={(e) => setNewTeamValue(e.target.value)}
+                  placeholder="e.g. Counting Team, Finance & Accounting"
+                  className="w-full px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                />
               </div>
 
               <div>
@@ -3161,11 +3410,20 @@ export const SettingsView: React.FC = () => {
                 Cancel
               </button>
               <button
-                onClick={handleExportSecurityEventsCsv}
+                type="button"
+                onClick={() => void handleExportSecurityEvents('csv')}
+                disabled={!exportSecPurpose.trim()}
+                className="px-3.5 py-1.5 text-[13px] font-semibold rounded-[var(--radius-sm)] border border-[var(--surface-border)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 transition"
+              >
+                Download CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportSecurityEvents('excel')}
                 disabled={!exportSecPurpose.trim()}
                 className="px-4 py-1.5 text-[13px] font-semibold rounded-[var(--radius-sm)] bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-40 transition"
               >
-                Download CSV
+                Download Excel
               </button>
             </div>
           </div>
@@ -3180,10 +3438,10 @@ export const SettingsView: React.FC = () => {
               <div>
                 <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
                   <UserCheck className="w-5 h-5 text-[#1e3a2f]" />
-                  <span>Onboard Authorized Church Officer</span>
+                  <span>Add Church Team Member</span>
                 </h3>
                 <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                  Provision login credentials and role-based permissions in accordance with internal church controls.
+                  Chief Accountant onboarding: assign a member to any church team with role-based permissions and login access.
                 </p>
               </div>
               <button
@@ -3197,13 +3455,14 @@ export const SettingsView: React.FC = () => {
 
             <form onSubmit={handleOnboardOfficer} className="space-y-3.5">
               <div>
-                <label className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                <label htmlFor="invite-full-name" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
                   Full Name *
                 </label>
                 <input
+                  id="invite-full-name"
                   type="text"
                   required
-                  placeholder="e.g. Kwame Mensah"
+                  placeholder="e.g. Samuel Osei Boateng"
                   value={inviteFullName}
                   onChange={(e) => setInviteFullName(e.target.value)}
                   className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] focus:outline-none"
@@ -3211,13 +3470,14 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                <label htmlFor="invite-email" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
                   Officer Email Address *
                 </label>
                 <input
+                  id="invite-email"
                   type="email"
                   required
-                  placeholder="e.g. kwame@calvarycrystal.org"
+                  placeholder="e.g. samuel@calvarycrystal.org"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] focus:outline-none"
@@ -3226,49 +3486,87 @@ export const SettingsView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
-                    Assigned Church Role *
+                  <label htmlFor="invite-team" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                    Assign to Team *
                   </label>
                   <select
-                    value={inviteRole}
-                    onChange={(e) => setInviteRole(e.target.value as Role)}
+                    id="invite-team"
+                    value={inviteTeam}
+                    onChange={(e) => setInviteTeam(e.target.value)}
                     className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] focus:outline-none"
                   >
-                    <option value="Treasurer">Treasurer (Full Access &amp; Overrides)</option>
-                    <option value="Finance Secretary">Finance Secretary (Vouchers &amp; Giving)</option>
-                    <option value="Pastor / Elder">Pastor / Elder (Approvals &amp; Reports)</option>
-                    <option value="Counter">Counter (Sunday Counting Sheets Only)</option>
-                    <option value="Auditor">Auditor (Read-Only Audit Trail)</option>
-                    <option value="Department Head">Department Head (Requisitions Only)</option>
-                    <option value="Admin">Admin (User &amp; Device Setup)</option>
+                    {availableTeams.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">+ Create new team...</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
-                    Initial Temporary Password *
+                  <label htmlFor="invite-role" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                    Assigned Church Role *
+                  </label>
+                  <select
+                    id="invite-role"
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as Role)}
+                    className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] focus:outline-none"
+                  >
+                    <option value="Treasurer">Chief Accountant / Treasurer (Full Access)</option>
+                    <option value="Finance Secretary">Administrator / Finance Secretary (Voucher Prep)</option>
+                    <option value="Pastor / Elder">Bishop / Pastor / Elder (Approvals &amp; Tithes)</option>
+                    <option value="Counter">Counter (Counting Sheets &amp; Tithe Batches)</option>
+                    <option value="Auditor">Auditor (Read-Only Audit Trail)</option>
+                    <option value="Department Head">Department Head (Requisitions Only)</option>
+                    <option value="Admin">IT Admin (Device &amp; Setup)</option>
+                  </select>
+                </div>
+              </div>
+
+              {inviteTeam === '__CUSTOM__' && (
+                <div>
+                  <label htmlFor="invite-custom-team" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                    New Team Name *
                   </label>
                   <input
+                    id="invite-custom-team"
                     type="text"
                     required
-                    value={inviteTempPassword}
-                    onChange={(e) => setInviteTempPassword(e.target.value)}
-                    className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] font-mono focus:outline-none"
+                    placeholder="e.g. Harvest & Building Committee"
+                    value={inviteCustomTeam}
+                    onChange={(e) => setInviteCustomTeam(e.target.value)}
+                    className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] focus:outline-none"
                   />
                 </div>
+              )}
+
+              <div>
+                <label htmlFor="invite-password" className="block text-[12px] font-semibold text-[var(--text-primary)] mb-1">
+                  Initial Temporary Password *
+                </label>
+                <input
+                  id="invite-password"
+                  type="text"
+                  required
+                  value={inviteTempPassword}
+                  onChange={(e) => setInviteTempPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)] tabular-nums focus:outline-none"
+                />
               </div>
 
               {/* Role Permissions Guidance Card */}
               <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-[12px] space-y-1">
                 <span className="font-semibold text-[var(--text-primary)]">Governance Guidance for {inviteRole}:</span>
                 <p className="text-[var(--text-secondary)]">
-                  {inviteRole === 'Treasurer' && 'Full ledger authority, opening-balance cut-over, emergency overrides, bank reconciliation, and year-end close.'}
-                  {inviteRole === 'Finance Secretary' && 'Prepares payment vouchers, manages tithing books, and submits transactions. Subject to separation of duties (cannot approve own vouchers).'}
-                  {inviteRole === 'Pastor / Elder' && 'Approves expenditure vouchers and payroll, reviews all financial statements. Cannot initiate financial postings.'}
-                  {inviteRole === 'Counter' && 'Restricted strictly to the weekly Offering Counting Room. Cannot view confidential tithing or ledger accounts.'}
-                  {inviteRole === 'Auditor' && 'Strict read-only access to all financial records, trial balance, and cryptographic tamper-evident hash-chain logs.'}
+                  {inviteRole === 'Treasurer' && 'Full ledger authority, team management, approvals, bank reconciliation, and year-end close.'}
+                  {inviteRole === 'Finance Secretary' && 'Prepares payment vouchers, manages directory and vendors. Subject to separation of duties (cannot approve own vouchers).'}
+                  {inviteRole === 'Pastor / Elder' && 'Approves expenditure vouchers and payroll, reviews financial statements & member tithe oversight. Cannot post ledger entries.'}
+                  {inviteRole === 'Counter' && 'Records Sunday Counting Sheets & weekly Tithe Batches (verified & posted by Chief Accountant). Cannot view private historical giving statements.'}
+                  {inviteRole === 'Auditor' && 'Strict read-only access to all financial records, trial balance, and audit logs.'}
                   {inviteRole === 'Department Head' && 'Can initiate departmental requisitions against their approved departmental budget only.'}
-                  {inviteRole === 'Admin' && 'Manages officer accounts and hardware device enrollments. Cannot post financial transactions.'}
+                  {inviteRole === 'Admin' && 'Manages officer accounts and hardware device enrollments.'}
                 </p>
               </div>
 

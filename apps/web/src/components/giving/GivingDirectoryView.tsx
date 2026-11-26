@@ -25,6 +25,12 @@ import { formatDate, formatMoneyAmount, defaultChurchSettings } from '../../conf
 import { logAuditEvent } from '../../utils/auditLogger.js';
 import { useSecurityEvents } from '../../context/SecurityEventsContext.js';
 import { useRouter } from '../../context/RouterContext.js';
+import { exportReportToExcel, generateCsv, downloadCsv } from '../../utils/exports/index.js';
+import {
+  downloadExcelTemplate,
+  parseMembersExcelBuffer,
+  type ParsedExcelMemberRow,
+} from '../../utils/imports/excelMembers.js';
 import {
   Search,
   Plus,
@@ -36,6 +42,7 @@ import {
   AlertTriangle,
   ChevronRight,
   UserCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 export const GivingDirectoryView: React.FC = () => {
@@ -149,8 +156,10 @@ export const GivingDirectoryView: React.FC = () => {
   // Pledges tab filters
   const [pledgeSearchTerm, setPledgeSearchTerm] = useState('');
 
-  // CSV Import state
-  const [importCsvText, setImportCsvText] = useState('');
+  // Excel Import state
+  const [importExcelRows, setImportExcelRows] = useState<ParsedExcelMemberRow[]>([]);
+  const [importExcelFileName, setImportExcelFileName] = useState<string>('');
+  const [importError, setImportError] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   // Esc listeners
@@ -279,141 +288,212 @@ export const GivingDirectoryView: React.FC = () => {
     return filteredMembers.slice(start, start + PAGE_SIZE);
   }, [filteredMembers, memberPage]);
 
-  // Export CSV with Purpose Prompts & Anti-Tampering Audit Trail (Spec C6)
+  // Export Excel (.xlsx) or CSV (.csv) with Purpose Prompts & Anti-Tampering Audit Trail (Spec C6)
   const handleOpenExportModal = (target: 'MEMBERS' | 'GIVING' | 'PLEDGES') => {
     setExportTargetType(target);
     setIsExportPurposeOpen(true);
   };
 
-  const handleConfirmExport = () => {
+  const handleConfirmExport = (format: 'excel' | 'csv') => {
     const purpose = exportPurposeInput.trim() || 'Church governance review';
-    if (exportTargetType === 'MEMBERS') {
-      executeExportMembersCsv(purpose);
-    } else if (exportTargetType === 'GIVING') {
-      executeExportGivingCsv(purpose);
-    } else {
-      executeExportPledgesCsv(purpose);
-    }
+    void executeConfidentialExport(exportTargetType, format, purpose);
     setIsExportPurposeOpen(false);
   };
 
-  const executeExportMembersCsv = (purpose: string) => {
-    const headers = [
-      'Member Number',
-      'Title',
-      'Full Name',
-      'Envelope Number',
-      'Family Group',
-      'Department',
-      'Phone',
-      'Email',
-      'Status',
-      'Join Date',
+  const executeConfidentialExport = async (
+    target: 'MEMBERS' | 'GIVING' | 'PLEDGES',
+    format: 'excel' | 'csv',
+    purpose: string
+  ) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const churchName = currentUser.branchName || defaultChurchSettings.churchName;
+
+    if (target === 'MEMBERS') {
+      const columns = [
+        { header: 'Member Number', key: 'memberNumber', width: 16 },
+        { header: 'Title', key: 'title', width: 12 },
+        { header: 'Full Name', key: 'fullName', width: 26 },
+        { header: 'Envelope Number', key: 'envelopeNumber', width: 16 },
+        { header: 'Family Group', key: 'familyGroup', width: 20 },
+        { header: 'Department', key: 'department', width: 20 },
+        { header: 'Phone', key: 'phone', width: 18 },
+        { header: 'Email', key: 'email', width: 28 },
+        { header: 'Status', key: 'status', width: 14 },
+        { header: 'Join Date', key: 'joinDate', width: 14 },
+      ];
+      const data = filteredMembers.map((m) => ({
+        memberNumber: m.memberNumber,
+        title: m.title || '',
+        fullName: m.fullName,
+        envelopeNumber: m.envelopeNumber || '',
+        familyGroup: m.familyGroup || '',
+        department: m.department || '',
+        phone: m.phone || '',
+        email: m.email || '',
+        status: m.status,
+        joinDate: m.joinDate || '',
+      }));
+
+      if (format === 'excel') {
+        await exportReportToExcel({
+          filename: `church_members_${today}.xlsx`,
+          sheetName: 'Members Directory',
+          reportTitle: 'Church Members Directory',
+          churchName,
+          branchName: churchName,
+          periodText: `As at ${today}`,
+          currency: 'GHS',
+          columns,
+          data,
+          summaryRows: [{ label: 'Total Members Exported', value: `${filteredMembers.length}` }],
+          disclosureFootnote: `Exported by ${currentUser.fullName} • Purpose: ${purpose}`,
+        });
+      } else {
+        downloadCsv(
+          `church_members_${today}.csv`,
+          generateCsv(
+            columns.map((c) => c.header),
+            data.map((row) => columns.map((c) => String(row[c.key as keyof typeof row] ?? '')))
+          )
+        );
+      }
+
+      logAuditEvent({
+        action: 'EXPORT',
+        record: 'Members Directory',
+        entityType: 'MEMBER_DIRECTORY',
+        entityId: 'all',
+        userName: currentUser.fullName,
+        userRole: currentUser.role,
+        device: currentUser.deviceId,
+        details: `Exported member directory ${format.toUpperCase()} (${filteredMembers.length} records). Purpose: ${purpose}`,
+      });
+      logSecurityEvent({
+        eventType: 'GIVING_DATA_EXPORTED',
+        description: `Exported member directory ${format.toUpperCase()} (${filteredMembers.length} records). Purpose: ${purpose}`,
+        metadata: { count: filteredMembers.length, purpose, format },
+      });
+      return;
+    }
+
+    if (target === 'GIVING') {
+      const totalGhs = filteredGivingRecords.reduce(
+        (sum, r) => sum + Number(r.amountPesewas) / 100,
+        0
+      );
+      const columns = [
+        { header: 'Receipt No', key: 'receiptNo', width: 18 },
+        { header: 'Date', key: 'date', width: 14 },
+        { header: 'Member', key: 'member', width: 26 },
+        { header: 'Category', key: 'category', width: 18 },
+        { header: 'Fund', key: 'fund', width: 20 },
+        { header: 'Payment Method', key: 'paymentMethod', width: 16 },
+        { header: 'Amount (GHS)', key: 'amountGhs', width: 16, isCurrency: true },
+      ];
+      const data = filteredGivingRecords.map((r) => ({
+        receiptNo: r.receiptNumber,
+        date: r.serviceDate,
+        member: r.memberName,
+        category: r.category,
+        fund: r.fundName,
+        paymentMethod: r.paymentMethod,
+        amountGhs: Number(r.amountPesewas) / 100,
+      }));
+
+      if (format === 'excel') {
+        await exportReportToExcel({
+          filename: `giving_records_${today}.xlsx`,
+          sheetName: 'Giving Records',
+          reportTitle: 'Confidential Member Giving Register',
+          churchName,
+          branchName: churchName,
+          periodText: `As at ${today}`,
+          currency: 'GHS',
+          columns,
+          data,
+          summaryRows: [{ label: `Total Giving (${filteredGivingRecords.length} records)`, value: totalGhs }],
+          disclosureFootnote: `Confidential Act 843 export by ${currentUser.fullName} • Purpose: ${purpose}`,
+        });
+      } else {
+        downloadCsv(
+          `giving_records_${today}.csv`,
+          generateCsv(
+            columns.map((c) => c.header),
+            data.map((row) =>
+              columns.map((c) =>
+                c.isCurrency ? (row[c.key as keyof typeof row] as number).toFixed(2) : String(row[c.key as keyof typeof row] ?? '')
+              )
+            )
+          )
+        );
+      }
+
+      logAuditEvent({
+        action: 'EXPORT',
+        record: 'Giving Records',
+        entityType: 'GIVING_RECORDS',
+        entityId: 'all',
+        userName: currentUser.fullName,
+        userRole: currentUser.role,
+        device: currentUser.deviceId,
+        details: `Exported confidential giving records ${format.toUpperCase()} (${filteredGivingRecords.length} records). Purpose: ${purpose}`,
+      });
+      logSecurityEvent({
+        eventType: 'GIVING_DATA_EXPORTED',
+        description: `Exported confidential giving records ${format.toUpperCase()} (${filteredGivingRecords.length} records). Purpose: ${purpose}`,
+        metadata: { count: filteredGivingRecords.length, purpose, format },
+      });
+      return;
+    }
+
+    const totalTargetGhs = filteredPledges.reduce(
+      (sum, p) => sum + Number(p.targetAmountPesewas) / 100,
+      0
+    );
+    const columns = [
+      { header: 'Campaign', key: 'campaign', width: 26 },
+      { header: 'Member', key: 'member', width: 24 },
+      { header: 'Target (GHS)', key: 'targetGhs', width: 16, isCurrency: true },
+      { header: 'Fulfilled (GHS)', key: 'fulfilledGhs', width: 16, isCurrency: true },
+      { header: 'Balance (GHS)', key: 'balanceGhs', width: 16, isCurrency: true },
+      { header: 'Status', key: 'status', width: 14 },
     ];
-    const rows = filteredMembers.map((m) => [
-      m.memberNumber,
-      m.title || '',
-      m.fullName,
-      m.envelopeNumber || '',
-      m.familyGroup || '',
-      m.department || '',
-      m.phone || '',
-      m.email || '',
-      m.status,
-      m.joinDate || '',
-    ]);
+    const data = filteredPledges.map((p) => ({
+      campaign: p.campaignName,
+      member: p.memberName,
+      targetGhs: Number(p.targetAmountPesewas) / 100,
+      fulfilledGhs: Number(p.paidAmountPesewas) / 100,
+      balanceGhs: Number(p.targetAmountPesewas - p.paidAmountPesewas) / 100,
+      status: p.status,
+    }));
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.map((x) => `"${x}"`).join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `church_members_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    logAuditEvent({
-      action: 'EXPORT',
-      record: 'Members Directory',
-      entityType: 'MEMBER_DIRECTORY',
-      entityId: 'all',
-      userName: currentUser.fullName,
-      userRole: currentUser.role,
-      device: currentUser.deviceId,
-      details: `Exported member directory (${filteredMembers.length} records). Purpose: ${purpose}`,
-    });
-
-    logSecurityEvent({
-      eventType: 'GIVING_DATA_EXPORTED',
-      description: `Exported member directory (${filteredMembers.length} records). Purpose: ${purpose}`,
-      metadata: { count: filteredMembers.length, purpose },
-    });
-  };
-
-  const executeExportGivingCsv = (purpose: string) => {
-    const headers = ['Receipt No', 'Date', 'Member', 'Category', 'Fund', 'Amount (GHS)', 'Payment Method'];
-    const rows = filteredGivingRecords.map((r) => [
-      r.receiptNumber,
-      r.serviceDate,
-      r.memberName,
-      r.category,
-      r.fundName,
-      (Number(r.amountPesewas) / 100).toFixed(2),
-      r.paymentMethod,
-    ]);
-
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.map((x) => `"${x}"`).join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `giving_records_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    logAuditEvent({
-      action: 'EXPORT',
-      record: 'Giving Records',
-      entityType: 'GIVING_RECORDS',
-      entityId: 'all',
-      userName: currentUser.fullName,
-      userRole: currentUser.role,
-      device: currentUser.deviceId,
-      details: `Exported confidential giving records (${filteredGivingRecords.length} records). Purpose: ${purpose}`,
-    });
-
-    logSecurityEvent({
-      eventType: 'GIVING_DATA_EXPORTED',
-      description: `Exported confidential giving records (${filteredGivingRecords.length} records). Purpose: ${purpose}`,
-      metadata: { count: filteredGivingRecords.length, purpose },
-    });
-  };
-
-  const executeExportPledgesCsv = (purpose: string) => {
-    const headers = ['Campaign', 'Member', 'Target (GHS)', 'Fulfilled (GHS)', 'Balance (GHS)', 'Status'];
-    const rows = filteredPledges.map((p) => [
-      p.campaignName,
-      p.memberName,
-      (Number(p.targetAmountPesewas) / 100).toFixed(2),
-      (Number(p.paidAmountPesewas) / 100).toFixed(2),
-      (Number(p.targetAmountPesewas - p.paidAmountPesewas) / 100).toFixed(2),
-      p.status,
-    ]);
-
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.map((x) => `"${x}"`).join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `pledges_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (format === 'excel') {
+      await exportReportToExcel({
+        filename: `pledges_${today}.xlsx`,
+        sheetName: 'Pledges Register',
+        reportTitle: 'Pledges & Campaigns Register',
+        churchName,
+        branchName: churchName,
+        periodText: `As at ${today}`,
+        currency: 'GHS',
+        columns,
+        data,
+        summaryRows: [{ label: `Total Pledged (${filteredPledges.length} pledges)`, value: totalTargetGhs }],
+        disclosureFootnote: `Confidential export by ${currentUser.fullName} • Purpose: ${purpose}`,
+      });
+    } else {
+      downloadCsv(
+        `pledges_${today}.csv`,
+        generateCsv(
+          columns.map((c) => c.header),
+          data.map((row) =>
+            columns.map((c) =>
+              c.isCurrency ? (row[c.key as keyof typeof row] as number).toFixed(2) : String(row[c.key as keyof typeof row] ?? '')
+            )
+          )
+        )
+      );
+    }
 
     logAuditEvent({
       action: 'EXPORT',
@@ -423,13 +503,12 @@ export const GivingDirectoryView: React.FC = () => {
       userName: currentUser.fullName,
       userRole: currentUser.role,
       device: currentUser.deviceId,
-      details: `Exported pledges register (${filteredPledges.length} records). Purpose: ${purpose}`,
+      details: `Exported pledges register ${format.toUpperCase()} (${filteredPledges.length} records). Purpose: ${purpose}`,
     });
-
     logSecurityEvent({
       eventType: 'GIVING_DATA_EXPORTED',
-      description: `Exported pledges register (${filteredPledges.length} records). Purpose: ${purpose}`,
-      metadata: { count: filteredPledges.length, purpose },
+      description: `Exported pledges register ${format.toUpperCase()} (${filteredPledges.length} records). Purpose: ${purpose}`,
+      metadata: { count: filteredPledges.length, purpose, format },
     });
   };
 
@@ -892,7 +971,7 @@ export const GivingDirectoryView: React.FC = () => {
                   <button
                     onClick={() => handleOpenExportModal('MEMBERS')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius)] border border-[var(--surface-border)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
-                    title="Export member directory to CSV"
+                    title="Export member directory (Excel or CSV)"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                     <span>Export</span>
@@ -901,11 +980,16 @@ export const GivingDirectoryView: React.FC = () => {
               )}
 
               <button
-                onClick={() => setIsImportCsvOpen(true)}
+                onClick={() => {
+                  setImportFeedback(null);
+                  setImportError(null);
+                  setIsImportCsvOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius)] border border-[var(--surface-border)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+                title="Import members from Excel (.xlsx / .xls)"
               >
                 <Upload className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                <span>Import CSV</span>
+                <span>Import Excel</span>
               </button>
 
               <button
@@ -942,7 +1026,7 @@ export const GivingDirectoryView: React.FC = () => {
                           message={
                             searchTerm || departmentFilter !== 'ALL' || statusFilter !== 'ALL'
                               ? 'No members match the current search or filter criteria.'
-                              : 'No members yet. Add a member or import a CSV.'
+                              : 'No members yet. Add a member or import an Excel spreadsheet.'
                           }
                           actionLabel="Add member"
                           onAction={() => setIsAddMemberOpen(true)}
@@ -2376,14 +2460,18 @@ export const GivingDirectoryView: React.FC = () => {
         </div>
       )}
 
-      {/* IMPORT CSV MODAL */}
+      {/* IMPORT EXCEL MODAL */}
       {isImportCsvOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="bg-[var(--surface-panel)] border border-[var(--surface-border)] rounded-[var(--radius)] max-w-lg w-full p-6 shadow-2xl relative space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--surface-border)]">
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">Import members from CSV</h3>
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">Import members from Excel</h3>
+              </div>
               <button
                 onClick={() => setIsImportCsvOpen(false)}
+                aria-label="Close Excel import modal"
                 className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="w-4 h-4" />
@@ -2391,8 +2479,89 @@ export const GivingDirectoryView: React.FC = () => {
             </div>
 
             <p className="text-xs text-[var(--text-muted)]">
-              Paste CSV data with columns: <code>Title, First Name, Last Name, Phone, Email, Family Group, Department</code>.
+              Upload an Excel workbook (<code>.xlsx</code> / <code>.xls</code>) with columns:{' '}
+              <code>Title, First Name, Last Name, Phone, Email, Family Group, Department</code> (or <code>Full Name</code>).
             </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius)] bg-[var(--accent)] hover:opacity-90 text-[var(--accent-foreground)] text-xs font-semibold cursor-pointer shadow-xs transition">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Choose Excel file (.xlsx)</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setImportError(null);
+                    setImportFeedback(null);
+                    try {
+                      const buffer = await file.arrayBuffer();
+                      const parsed = await parseMembersExcelBuffer(buffer);
+                      if (parsed.length === 0) {
+                        setImportExcelRows([]);
+                        setImportExcelFileName(file.name);
+                        setImportError('No member rows found in the first worksheet.');
+                      } else {
+                        setImportExcelRows(parsed);
+                        setImportExcelFileName(file.name);
+                      }
+                    } catch (err) {
+                      setImportExcelRows([]);
+                      setImportExcelFileName(file.name);
+                      setImportError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Unable to read Excel file. Please save as .xlsx using the template.'
+                      );
+                    } finally {
+                      e.target.value = '';
+                    }
+                  }}
+                  className="hidden"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadExcelTemplate({
+                    filename: 'church_members_template.xlsx',
+                    sheetName: 'Members',
+                    headers: [
+                      'Title',
+                      'First Name',
+                      'Last Name',
+                      'Phone',
+                      'Email',
+                      'Family Group',
+                      'Department',
+                    ],
+                    sampleRows: [
+                      [
+                        'Brother',
+                        'Kwesi',
+                        'Boateng',
+                        '+233241234567',
+                        'kwesi@example.com',
+                        'Boateng Family',
+                        'Men Fellowship',
+                      ],
+                    ],
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius)] border border-[var(--surface-border)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>Download Excel template</span>
+              </button>
+            </div>
+
+            {importError && (
+              <div className="p-2.5 rounded-[var(--radius)] bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 text-xs">
+                {importError}
+              </div>
+            )}
 
             {importFeedback && (
               <div className="p-2.5 rounded-[var(--radius)] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 text-xs">
@@ -2400,13 +2569,33 @@ export const GivingDirectoryView: React.FC = () => {
               </div>
             )}
 
-            <textarea
-              rows={6}
-              value={importCsvText}
-              onChange={(e) => setImportCsvText(e.target.value)}
-              placeholder="Brother, Kwesi, Boateng, +233241234567, kwesi@example.com, Boateng Family, Men Fellowship"
-              className="w-full p-2.5 rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] font-mono text-[11px] text-[var(--text-primary)] outline-hidden"
-            />
+            {importExcelFileName && importExcelRows.length > 0 && (
+              <div className="rounded-[var(--radius)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs font-medium text-[var(--text-primary)]">
+                  <span>{importExcelFileName}</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {importExcelRows.length} member{importExcelRows.length === 1 ? '' : 's'} ready
+                  </span>
+                </div>
+                <div className="max-h-36 overflow-y-auto divide-y divide-[var(--surface-border)] text-[11px]">
+                  {importExcelRows.slice(0, 6).map((r, idx) => (
+                    <div key={`${r.fullName}-${idx}`} className="py-1 flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-primary)] truncate">
+                        {r.title ? `${r.title} ` : ''}{r.fullName}
+                      </span>
+                      <span className="text-[var(--text-muted)] shrink-0">
+                        {r.phone || r.email || r.department || '—'}
+                      </span>
+                    </div>
+                  ))}
+                  {importExcelRows.length > 6 && (
+                    <div className="pt-1 text-[var(--text-muted)]">
+                      +{importExcelRows.length - 6} more row(s)
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--surface-border)]">
               <button
@@ -2418,46 +2607,44 @@ export const GivingDirectoryView: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={importExcelRows.length === 0}
                 onClick={() => {
-                  if (!importCsvText.trim()) return;
-                  const lines = importCsvText.trim().split('\n');
+                  if (importExcelRows.length === 0) return;
                   let count = 0;
-                  lines.forEach((line) => {
-                    const parts = line.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
-                    if (parts.length >= 3) {
-                      const [title, fn, ln, phone, email, fam, dept] = parts;
-                      if (fn || ln) {
-                        const memNo = `MEM-${String(members.length + 1 + count).padStart(3, '0')}`;
-                        addMember({
-                          branchId: currentUser.branchId,
-                          memberNumber: memNo,
-                          title: title || undefined,
-                          firstName: fn || undefined,
-                          lastName: ln || undefined,
-                          fullName: `${fn || ''} ${ln || ''}`.trim(),
-                          phone: phone || undefined,
-                          phoneHint: phone && phone.length >= 3 ? phone.slice(-3) : '000',
-                          email: email || undefined,
-                          familyGroup: fam || undefined,
-                          department: dept || 'Men Fellowship',
-                          status: 'ACTIVE',
-                          joinDate: new Date().toISOString().slice(0, 10),
-                        });
-                        count++;
-                      }
-                    }
+                  importExcelRows.forEach((row) => {
+                    const memNo =
+                      row.memberNumber ||
+                      `MEM-${String(members.length + 1 + count).padStart(3, '0')}`;
+                    addMember({
+                      branchId: currentUser.branchId,
+                      memberNumber: memNo,
+                      envelopeNumber: row.envelopeNumber || undefined,
+                      title: row.title || undefined,
+                      firstName: row.firstName || undefined,
+                      lastName: row.lastName || undefined,
+                      fullName: row.fullName,
+                      phone: row.phone || undefined,
+                      phoneHint: row.phone && row.phone.length >= 3 ? row.phone.slice(-3) : '000',
+                      email: row.email || undefined,
+                      familyGroup: row.familyGroup || undefined,
+                      department: row.department || 'General Fellowship',
+                      status: 'ACTIVE',
+                      joinDate: new Date().toISOString().slice(0, 10),
+                    });
+                    count++;
                   });
-                  setImportFeedback(`Successfully imported ${count} members.`);
-                  setImportCsvText('');
+                  setImportFeedback(`Successfully imported ${count} members from Excel.`);
+                  setImportExcelRows([]);
+                  setImportExcelFileName('');
                   logAuditEvent({
                     action: 'CREATE',
-                    record: 'CSV Import',
+                    record: 'Excel Import',
                     entityType: 'MEMBER_DIRECTORY',
                     entityId: 'batch',
-                    details: `Imported ${count} members from CSV`,
+                    details: `Imported ${count} members from Excel`,
                   });
                 }}
-                className="px-4 py-1.5 rounded-[var(--radius)] bg-[var(--accent)] hover:opacity-90 text-[var(--accent-foreground)] text-xs font-semibold shadow-xs transition"
+                className="px-4 py-1.5 rounded-[var(--radius)] bg-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-[var(--accent-foreground)] text-xs font-semibold shadow-xs transition"
               >
                 Process import
               </button>
@@ -2522,11 +2709,20 @@ export const GivingDirectoryView: React.FC = () => {
                 Cancel
               </button>
               <button
-                onClick={handleConfirmExport}
+                type="button"
+                onClick={() => handleConfirmExport('csv')}
+                disabled={!exportPurposeInput.trim()}
+                className="px-3.5 py-1.5 text-[13px] font-semibold rounded-[var(--radius-sm)] border border-[var(--surface-border)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 transition"
+              >
+                Download CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmExport('excel')}
                 disabled={!exportPurposeInput.trim()}
                 className="px-4 py-1.5 text-[13px] font-semibold rounded-[var(--radius-sm)] bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-40 transition"
               >
-                Download CSV
+                Download Excel (.xlsx)
               </button>
             </div>
           </div>

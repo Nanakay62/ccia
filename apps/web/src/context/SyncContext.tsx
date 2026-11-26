@@ -14,7 +14,13 @@ import { PowerSyncUploadConnector, type RpcCaller } from '../services/powersync-
 import { useAuth } from './AuthContext.js';
 import { useDemo } from './DemoContext.js';
 import { INITIAL_ACCOUNTS, INITIAL_FUNDS, INITIAL_PERIODS, INITIAL_EXCHANGE_RATES } from './LedgerContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import {
+  DEFAULT_CHURCH_ID,
+  loadFromStore,
+  loadTenantOfflineItem,
+  saveToStore,
+  saveTenantOfflineItem,
+} from '../utils/database.js';
 import { isSupabaseConfigured, executeSupabaseRpc } from '@church/db';
 
 interface SyncContextType extends SyncStatusState {
@@ -70,32 +76,54 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(() => new Date(Date.now() - 1000 * 60 * 5));
   const [simulationLog, setSimulationLog] = useState<string[]>([]);
 
-  // Active sync upload queue
-  const [queue, setQueue] = useState<SyncQueueItem[]>([
-    {
-      id: 'q-seed-1',
-      entityId: 'entry-seed-901',
-      entityType: 'JOURNAL_ENTRY',
-      action: 'POST_JOURNAL_ENTRY',
-      payload: {
-        id: 'entry-seed-901',
-        branch_id: '00000000-0000-0000-0000-000000000001',
-        document_number: 'JE-TR-000099',
-        entry_date: '2026-10-25',
-        narration: 'Sunday Mid-week Benevolence Offering',
-        user_id: currentUser.id,
-        device_id: currentUser.deviceId,
-        lines: [
-          { account_id: 'acct-1010', fund_id: 'fund-wel', original_currency: 'GHS', original_amount: 15000, exchange_rate: '1.0000', is_debit: true },
-          { account_id: 'acct-4030', fund_id: 'fund-wel', original_currency: 'GHS', original_amount: 15000, exchange_rate: '1.0000', is_debit: false },
-        ],
+  const activeChurchId = currentUser.churchId || currentUser.branchId || DEFAULT_CHURCH_ID;
+
+  const getInitialQueueForChurch = (cid: string): SyncQueueItem[] => {
+    if (cid !== DEFAULT_CHURCH_ID) return [];
+    return [
+      {
+        id: 'q-seed-1',
+        entityId: 'entry-seed-901',
+        entityType: 'JOURNAL_ENTRY',
+        action: 'POST_JOURNAL_ENTRY',
+        payload: {
+          id: 'entry-seed-901',
+          branch_id: DEFAULT_CHURCH_ID,
+          document_number: 'JE-TR-000099',
+          entry_date: '2026-10-25',
+          narration: 'Sunday Mid-week Benevolence Offering',
+          user_id: currentUser.id,
+          device_id: currentUser.deviceId,
+          lines: [
+            { account_id: 'acct-1010', fund_id: 'fund-wel', original_currency: 'GHS', original_amount: 15000, exchange_rate: '1.0000', is_debit: true },
+            { account_id: 'acct-4030', fund_id: 'fund-wel', original_currency: 'GHS', original_amount: 15000, exchange_rate: '1.0000', is_debit: false },
+          ],
+        },
+        deviceId: currentUser.deviceId,
+        attempts: 0,
+        status: 'QUEUED',
+        createdAt: new Date().toISOString(),
       },
-      deviceId: currentUser.deviceId,
-      attempts: 0,
-      status: 'QUEUED',
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+    ];
+  };
+
+  // Active sync upload queue (restored per tenant from IndexedDB / localStorage, BUG-08)
+  const [queue, setQueue] = useState<SyncQueueItem[]>(() => getInitialQueueForChurch(activeChurchId));
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadTenantOfflineItem<SyncQueueItem[] | null>(activeChurchId, 'sync_queue', null).then((persisted) => {
+      if (cancelled) return;
+      if (Array.isArray(persisted)) {
+        setQueue(persisted);
+      } else {
+        setQueue(getInitialQueueForChurch(activeChurchId));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChurchId]);
 
   // Needs Attention rejections queue
   const [rejections, setRejections] = useState<SyncRejection[]>([
@@ -139,17 +167,22 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isDemoMode) {
       return;
     }
+    const churchId = currentUser.churchId || currentUser.branchId;
     const safePayload = (sanitizePayloadForSync(item.payload) as Record<string, unknown>) ?? {};
     const newItem: SyncQueueItem = {
       ...item,
-      payload: safePayload,
+      payload: { ...safePayload, church_id: churchId },
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       createdAt: new Date().toISOString(),
       attempts: 0,
       status: 'QUEUED',
     };
-    setQueue((prev) => [...prev, newItem]);
-  }, [isDemoMode]);
+    setQueue((prev) => {
+      const next = [...prev, newItem];
+      void saveTenantOfflineItem(churchId, 'sync_queue', next);
+      return next;
+    });
+  }, [isDemoMode, currentUser.churchId, currentUser.branchId]);
 
   const simulateRejection = useCallback((reason: string) => {
     const rej: SyncRejection = {
@@ -246,23 +279,44 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
-  // Active RPC caller: routes to real Supabase RPC when configured and online,
-  // falling back to local business rule simulation when offline or in demo mode.
+  const mapParamsForSupabaseRpc = (rpcName: string, params: Record<string, unknown>): Record<string, unknown> => {
+    switch (rpcName) {
+      case 'post_journal_entry':
+        return { p_entry: params };
+      case 'submit_counting_sheet':
+        return { p_sheet: params, p_lines: Array.isArray(params['lines']) ? params['lines'] : [] };
+      case 'update_member_with_conflict_check':
+        return {
+          p_id: params['id'] ?? params['member_id'],
+          p_expected_version: params['client_version'] ?? 1,
+          p_full_name: params['fullName'] ?? params['full_name'] ?? '',
+          p_encrypted_phone: params['encryptedPhone'] ?? params['phone'] ?? '',
+          p_phone_hint: params['phoneHint'] ?? '',
+          p_department: params['department'] ?? '',
+          p_status: params['status'] ?? 'ACTIVE',
+        };
+      case 'close_period_with_doctor_check':
+        return { p_period_id: params['period_id'] ?? params['id'], p_closed_by: params['closed_by'] };
+      case 'approve_requisition':
+      case 'update_vendor':
+      case 'update_budget':
+      case 'process_payroll':
+        return { p_payload: params };
+      default:
+        return params;
+    }
+  };
+
+  // Active RPC caller: routes to real Supabase RPC when configured (never drops live items to mock on error, BUG-08);
+  // uses mockRpcCaller only in offline/local-only demo mode.
   const activeRpcCaller: RpcCaller = useCallback(
     async (rpcName, params) => {
-      if (isSupabaseConfigured() && !isDemoMode && isOnline) {
-        try {
-          const cloudRes = await executeSupabaseRpc(rpcName, params);
-          if (cloudRes.success || (cloudRes.error && cloudRes.error.code !== 'SUPABASE_NOT_CONFIGURED')) {
-            return cloudRes;
-          }
-        } catch (err) {
-          console.warn('[Sync] Cloud RPC failed, falling back to local simulation:', err);
-        }
+      if (isSupabaseConfigured() && !isDemoMode) {
+        return executeSupabaseRpc(rpcName, mapParamsForSupabaseRpc(rpcName, params));
       }
       return mockRpcCaller(rpcName, params);
     },
-    [isDemoMode, isOnline, mockRpcCaller]
+    [isDemoMode, mockRpcCaller]
   );
 
   const triggerSync = useCallback(async () => {
@@ -281,6 +335,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const result = await connector.processUploadBatch(queue);
 
       setQueue(result.remainingQueue);
+      void saveTenantOfflineItem(activeChurchId, 'sync_queue', result.remainingQueue);
       if (result.newRejections.length > 0) {
         setRejections((prev) => [...prev, ...result.newRejections]);
       }
@@ -292,7 +347,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsSyncing(false);
     }
-  }, [isDemoMode, isOnline, queue, activeRpcCaller]);
+  }, [isDemoMode, isOnline, queue, activeRpcCaller, activeChurchId]);
 
   const dismissRejection = useCallback((id: string, resolutionNote?: string) => {
     setRejections((prev) =>
@@ -326,10 +381,14 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createdAt: new Date().toISOString(),
       };
 
-      setQueue((prev) => [...prev, queueItem]);
+      setQueue((prev) => {
+        const next = [...prev, queueItem];
+        void saveTenantOfflineItem(activeChurchId, 'sync_queue', next);
+        return next;
+      });
       setRejections((prev) => prev.filter((r) => r.id !== id));
     },
-    [rejections]
+    [rejections, activeChurchId]
   );
 
   const resolveConflict = useCallback((recordId: string, _resolution: 'KEEP_SERVER' | 'FORCE_CLIENT') => {

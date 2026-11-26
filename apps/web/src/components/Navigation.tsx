@@ -11,11 +11,11 @@ import {
   Settings,
   Briefcase,
   PieChart,
-  Palette,
   X,
   MoreHorizontal,
   Wallet,
   Coins,
+  HeartHandshake,
   Building2,
   ChevronDown,
   PanelLeftClose,
@@ -32,6 +32,7 @@ export type NavTab =
   | 'ledger'
   | 'trial-balance'
   | 'counting'
+  | 'offerings'
   | 'tithes'
   | 'expenses'
   | 'cashbook'
@@ -163,6 +164,14 @@ export const Navigation: React.FC<NavigationProps> = ({
             hasPermission(role, 'income:enter_giving'),
         },
         {
+          id: 'offerings',
+          label: 'Offerings',
+          icon: HeartHandshake,
+          visible:
+            hasPermission(role, 'offerings:view_summary') ||
+            hasPermission(role, 'offerings:record'),
+        },
+        {
           id: 'tithes',
           label: 'Tithes',
           icon: Coins,
@@ -197,13 +206,14 @@ export const Navigation: React.FC<NavigationProps> = ({
           icon: BookOpen,
           visible:
             hasPermission(role, 'ledger:post_entry') ||
-            hasPermission(role, 'reports:view_financial'),
+            (role !== 'Pastor / Elder' && hasPermission(role, 'reports:view_financial')),
         },
         {
           id: 'trial-balance',
           label: 'Trial Balance',
           icon: Scale,
-          visible: hasPermission(role, 'reports:view_financial'),
+          visible:
+            role !== 'Pastor / Elder' && hasPermission(role, 'reports:view_financial'),
           badge: !trialBalance.isBalanced ? 'DIFF' : null,
         },
         {
@@ -274,12 +284,6 @@ export const Navigation: React.FC<NavigationProps> = ({
           visible:
             hasPermission(role, 'admin:manage_users') ||
             hasPermission(role, 'audit:view_log'),
-        },
-        {
-          id: 'style-guide',
-          label: 'Style Guide',
-          icon: Palette,
-          visible: true,
         },
       ],
     },

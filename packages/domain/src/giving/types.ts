@@ -25,11 +25,36 @@ export type PaymentMethod = 'CASH' | 'CHEQUE' | 'MOMO' | 'BANK_TRANSFER';
 export type GivingCategory =
   | 'Tithe'
   | 'General Offering'
+  | 'Seed Faith'
   | 'Special Offering'
   | 'Building Pledge'
   | 'Missions'
   | 'Welfare'
-  | 'Other Donation';
+  | 'Other Donation'
+  | string;
+
+export type DynamicPaymentMethod = 'cash' | 'momo' | 'bank_transfer' | 'cheque';
+
+export interface DenominationBreakdown {
+  readonly id?: string;
+  readonly countingSheetItemId?: string;
+  readonly denominationValue: number; // e.g. 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1
+  readonly quantity: number;
+}
+
+export interface CountingSheetItem {
+  readonly id: string;
+  readonly countingSheetId: string;
+  readonly offeringCategoryId: string;
+  readonly offeringCategoryName: string;
+  readonly isRestricted: boolean;
+  readonly hqRemittancePercent?: number;
+  readonly paymentMethod: DynamicPaymentMethod;
+  readonly currency: Currency;
+  readonly amountPesewas: bigint;
+  readonly denominationBreakdowns?: readonly DenominationBreakdown[];
+  readonly reference?: string;
+}
 
 export interface Member {
   readonly id: string;
@@ -93,6 +118,11 @@ export interface FundAllocationLine {
   readonly fundId: string;
   readonly fundName: string;
   readonly category: GivingCategory;
+  readonly offeringCategoryId?: string;
+  readonly accountId?: string;
+  readonly isRestricted?: boolean;
+  readonly hqRemittancePercent?: number;
+  readonly paymentMethod?: DynamicPaymentMethod;
   readonly amountPesewas: bigint;
   readonly currency: Currency;
 }
@@ -108,14 +138,17 @@ export interface SheetCounterSignOff {
 export interface CountingSheet {
   readonly id: string;
   readonly branchId: string;
+  readonly churchId?: string;
   readonly sheetNumber: string; // e.g. "CS-CNT-D01-000042"
   readonly serviceDate: string;
   readonly serviceType: ServiceType;
+  readonly serviceName?: string;
   readonly cashDenominationsGhs: readonly CashDenominationCount[];
   readonly cashDenominationsUsd: readonly CashDenominationCount[];
   readonly cheques: readonly ChequeRecord[];
   readonly momoTransactions: readonly MoMoRecord[];
   readonly fundAllocations: readonly FundAllocationLine[];
+  readonly items?: readonly CountingSheetItem[];
   readonly firstCounterId: string;
   readonly firstCounterName: string;
   readonly firstSignedAt: string;
@@ -123,7 +156,7 @@ export interface CountingSheet {
   readonly secondCounterName?: string;
   readonly secondSignedAt?: string;
   readonly counters?: readonly SheetCounterSignOff[]; // Supports dynamic multi-counter teams (2, 3, 4, 5+ counters)
-  readonly status: 'DRAFT' | 'SUBMITTED' | 'POSTED';
+  readonly status: 'DRAFT' | 'VERIFIED' | 'SUBMITTED' | 'POSTED';
   readonly totalCashGhsPesewas: bigint;
   readonly totalCashUsdCents: bigint;
   readonly totalChequesGhsPesewas: bigint;

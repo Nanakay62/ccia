@@ -703,4 +703,81 @@ describe('Trial Balance Doctor (Section 3.5 10-Step Diagnostic Engine)', () => {
       expect(r10Finding?.title).toContain('Opening Balance Entry Does Not Balance');
     });
   });
+
+  describe('Rule 9: Per-Fund Accounting Balance Integrity', () => {
+    it('flags cross-fund entries that net to zero overall but leave individual funds out of balance', () => {
+      const crossFundEntry: JournalEntry = {
+        id: 'cf-1',
+        branchId: 'branch-01',
+        documentNumber: 'JE-CF-16000',
+        entryDate: '2026-10-15',
+        entryType: 'STANDARD',
+        narration: 'Cross-fund entry without interfund clearing',
+        lineCount: 2,
+        totalDebitGhs: 1600000n,
+        totalCreditGhs: 1600000n,
+        isReversal: false,
+        createdBy: 'user-treasurer',
+        deviceId: 'dev-01',
+        createdAt: '2026-10-15T10:00:00Z',
+        lines: [
+          {
+            id: 'cf-l1',
+            journalEntryId: 'cf-1',
+            accountId: 'acct-1010',
+            fundId: 'fund-gen',
+            lineNumber: 1,
+            originalCurrency: 'GHS',
+            originalAmount: 1600000n,
+            exchangeRate: '1.0000',
+            debitAmountGhs: 1600000n,
+            creditAmountGhs: 0n,
+            roundingDifferencePesewas: 0n,
+          },
+          {
+            id: 'cf-l2',
+            journalEntryId: 'cf-1',
+            accountId: 'acct-4010',
+            fundId: 'fund-bld',
+            lineNumber: 2,
+            originalCurrency: 'GHS',
+            originalAmount: 1600000n,
+            exchangeRate: '1.0000',
+            debitAmountGhs: 0n,
+            creditAmountGhs: 1600000n,
+            roundingDifferencePesewas: 0n,
+          },
+        ],
+      };
+
+      const buildingFund: Fund = {
+        id: 'fund-bld',
+        branchId: sampleBranchId,
+        code: 'BLD',
+        name: 'Building Fund',
+        type: 'Restricted',
+        allowOverdraft: false,
+        isActive: true,
+      };
+
+      const report = diagnoseLedger({
+        entries: [crossFundEntry],
+        accounts,
+        funds: [...funds, buildingFund],
+      });
+
+      expect(report.totalDifferenceGhs).toBe(0n);
+      expect(report.isClean).toBe(false);
+      expect(report.breakdowns.byFund.length).toBe(2);
+
+      const r9Findings = report.findings.filter(
+        (f) => f.ruleNumber === 9 && f.severity === 'ERROR'
+      );
+      expect(r9Findings.length).toBe(2);
+      expect(r9Findings.some((f) => f.title.includes('General Fund'))).toBe(true);
+      expect(r9Findings.some((f) => f.title.includes('Building Fund'))).toBe(true);
+      expect(r9Findings[0]?.evidence.documentNumbers).toContain('JE-CF-16000');
+      expect(report.plainLanguageSummary).toContain('fund(s) are out of balance');
+    });
+  });
 });

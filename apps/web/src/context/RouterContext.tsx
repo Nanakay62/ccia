@@ -26,7 +26,10 @@ export type AppRoute =
   | { type: 'member-data-requests' }
   | { type: 'security-checklist' }
   | { type: 'sod-exceptions' }
-  | { type: 'security-events' };
+  | { type: 'security-events' }
+  | { type: 'landing' }
+  | { type: 'login'; slug?: string }
+  | { type: 'super-admin'; churchId?: string };
 
 export interface ListViewState {
   filters?: Record<string, any>;
@@ -55,8 +58,47 @@ interface RouterContextType {
 const RouterContext = createContext<RouterContextType | undefined>(undefined);
 
 function parseHash(hash: string): AppRoute {
-  const clean = hash.replace(/^#\/?/, '');
+  const withoutQuery = hash.split('?')[0] || '';
+  const clean = withoutQuery.replace(/^#\/?/, '');
+  if (!clean && typeof window !== 'undefined') {
+    const path = window.location.pathname.replace(/^\/+/, '');
+    if (path === 'landing') return { type: 'landing' };
+    if (path === 'login') return { type: 'login' };
+    if (path.startsWith('c/')) {
+      const slug = decodeURIComponent(path.slice(2).split('/')[0] || '');
+      if (slug) return { type: 'login', slug };
+    }
+    if (path.startsWith('super-admin/churches/')) {
+      const cid = decodeURIComponent(path.slice('super-admin/churches/'.length).split('/')[0] || '');
+      if (cid) return { type: 'super-admin', churchId: cid };
+    }
+    if (path.startsWith('super-admin')) return { type: 'super-admin' };
+    if (path.startsWith('app/')) {
+      const sub = path.slice(4);
+      if (sub) return parseHash(`#/${sub}`);
+    }
+  }
   if (!clean || clean === 'dashboard') return { type: 'tab', tab: 'dashboard' };
+  if (
+    clean === 'landing' ||
+    clean === 'features' ||
+    clean === 'reports' ||
+    clean === 'pricing' ||
+    clean === 'register' ||
+    clean === 'faq'
+  ) {
+    return { type: 'landing' };
+  }
+  if (clean === 'login') return { type: 'login' };
+  if (clean.startsWith('c/')) {
+    const slug = decodeURIComponent(clean.slice(2).split('/')[0] || '');
+    return { type: 'login', slug };
+  }
+  if (clean.startsWith('super-admin/churches/')) {
+    const cid = decodeURIComponent(clean.slice('super-admin/churches/'.length).split('/')[0] || '');
+    if (cid) return { type: 'super-admin', churchId: cid };
+  }
+  if (clean === 'super-admin' || clean.startsWith('super-admin/')) return { type: 'super-admin' };
 
   const parts = clean.split('/');
   const prefix = parts[0];
@@ -98,6 +140,7 @@ function parseHash(hash: string): AppRoute {
     'ledger',
     'trial-balance',
     'counting',
+    'offerings',
     'tithes',
     'expenses',
     'cashbook',
@@ -169,6 +212,14 @@ function routeToHash(route: AppRoute): string {
       return '#/sod-exceptions';
     case 'security-events':
       return '#/security-events';
+    case 'landing':
+      return '#/landing';
+    case 'login':
+      return route.slug ? `#/c/${encodeURIComponent(route.slug)}` : '#/login';
+    case 'super-admin':
+      return route.churchId
+        ? `#/super-admin/churches/${encodeURIComponent(route.churchId)}`
+        : '#/super-admin';
   }
 }
 
@@ -257,10 +308,13 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
       const targetHash = typeof hashOrRoute === 'string' ? hashOrRoute : routeToHash(hashOrRoute);
+      const parsed = parseHash(targetHash);
       if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
-      } else {
-        setRoute(parseHash(targetHash));
+      }
+      setRoute(parsed);
+      if (parsed.type === 'tab') {
+        setActiveTab(parsed.tab);
       }
     },
     [saveListState]

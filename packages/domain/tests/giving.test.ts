@@ -238,8 +238,8 @@ describe('Phase 4: Member Giving Privacy Gating', () => {
     createdAt: '2026-10-25T12:00:00Z',
   };
 
-  it('allows Treasurer, Finance Secretary, Pastor/Elder, and Auditor to view full donor identity', () => {
-    const roles = ['Treasurer', 'Finance Secretary', 'Pastor / Elder', 'Auditor'] as const;
+  it('allows Treasurer, Pastor/Elder, and Auditor to view full donor identity', () => {
+    const roles = ['Treasurer', 'Pastor / Elder', 'Auditor'] as const;
     for (const role of roles) {
       const masked = maskGivingRecordForRole(sampleRecord, role);
       expect(masked.memberName).toBe('Deacon Kwabena Acheampong');
@@ -249,8 +249,8 @@ describe('Phase 4: Member Giving Privacy Gating', () => {
     }
   });
 
-  it('masks donor identity and removes identifying markers for Counters, Department Heads, and Admins', () => {
-    const unauthorizedRoles = ['Counter', 'Department Head', 'Admin'] as const;
+  it('masks donor identity and removes identifying markers for Counters, Finance Secretary, Department Heads, and Admins', () => {
+    const unauthorizedRoles = ['Counter', 'Finance Secretary', 'Department Head', 'Admin'] as const;
     for (const role of unauthorizedRoles) {
       const masked = maskGivingRecordForRole(sampleRecord, role);
       expect(masked.memberName).toBe(CONFIDENTIAL_DONOR_MASK);

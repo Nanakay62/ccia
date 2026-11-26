@@ -27,6 +27,35 @@ export function calculateWithholdingTax(
   return { whtPesewas, netPesewas };
 }
 
+/**
+ * Validates whether a voucher amount can be charged to the specified fund without
+ * violating restricted fund balance rules (unless Treasurer override is explicitly granted).
+ */
+export function validateVoucherFundBalance(params: {
+  fund: { id: string; name: string; type: string; allowOverdraft: boolean };
+  currentFundBalancePesewas: bigint;
+  grossAmountPesewas: bigint;
+  treasurerOverride?: { isOverridden: boolean; reason: string; authorizedBy: string } | null;
+}): { allowed: boolean; error?: string } {
+  if (params.grossAmountPesewas <= 0n) {
+    return { allowed: false, error: 'Voucher gross amount must be positive.' };
+  }
+
+  const resultingBalance = params.currentFundBalancePesewas - params.grossAmountPesewas;
+  if (resultingBalance >= 0n || params.fund.allowOverdraft) {
+    return { allowed: true };
+  }
+
+  if (params.treasurerOverride?.isOverridden && params.treasurerOverride.reason.trim()) {
+    return { allowed: true };
+  }
+
+  return {
+    allowed: false,
+    error: `Restricted fund "${params.fund.name}" has insufficient balance (${params.currentFundBalancePesewas} pesewas) for expenditure of ${params.grossAmountPesewas} pesewas. Resulting balance would be ${resultingBalance} pesewas.`,
+  };
+}
+
 export interface VoucherJournalParams {
   readonly voucher: PaymentVoucher;
   readonly branchId: string;

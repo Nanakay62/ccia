@@ -185,17 +185,22 @@ export function generateJournalEntryFromCountingSheet(
     });
   }
 
-  // 5. Credit Revenue accounts per Fund Allocation
+  // 5. Credit Revenue accounts per Fund Allocation (supports dynamic offering categories)
   for (const alloc of sheet.fundAllocations) {
     if (alloc.amountPesewas <= 0n) continue;
 
-    let accountId = 'acct-4020'; // General Offerings
-    if (alloc.category === 'Tithe') {
-      accountId = 'acct-4010'; // Tithes
-    } else if (alloc.category === 'Special Offering') {
-      accountId = 'acct-4030'; // Special Offerings
-    } else if (alloc.category === 'Building Pledge') {
-      accountId = 'acct-4040'; // Pledge Payments
+    let accountId = alloc.accountId || 'acct-4020'; // General Offerings fallback
+    if (!alloc.accountId) {
+      const catLower = String(alloc.category).toLowerCase();
+      if (catLower.includes('tithe')) {
+        accountId = 'acct-4010'; // Tithes
+      } else if (catLower.includes('seed faith')) {
+        accountId = 'acct-4025'; // Seed Faith Offerings
+      } else if (catLower.includes('special') || catLower.includes('first fruit') || catLower.includes('thanksgiving')) {
+        accountId = 'acct-4030'; // Special Offerings
+      } else if (catLower.includes('pledge') || catLower.includes('building')) {
+        accountId = 'acct-4040'; // Pledge Payments
+      }
     }
 
     lines.push({

@@ -1,13 +1,16 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext.js';
+import { useTenant } from '../context/TenantContext.js';
 import { useDemo } from '../context/DemoContext.js';
-import { defaultChurchSettings } from '../config/churchSettings.js';
+import { useRouter } from '../context/RouterContext.js';
 import { SyncIndicator } from './SyncIndicator.js';
 import { NotificationCentrePopover } from './ui/NotificationCentrePopover.js';
 import {
   Landmark,
   Lock,
+  LogOut,
   Moon,
+  ShieldCheck,
   Sun,
   UserCheck,
   Calendar,
@@ -32,30 +35,63 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTodaySlideOver,
   isTodaySlideOverOpen = false,
 }) => {
-  const { currentUser, lockApp } = useAuth();
+  const { currentUser, lockApp, logout, switchChurch } = useAuth();
+  const { activeChurch, cachedLogoDataUrl, churches } = useTenant();
   const { isDemoMode, toggleDemoMode } = useDemo();
+  const { navigate } = useRouter();
+
+  const logoSrc = cachedLogoDataUrl || activeChurch.logoUrl;
+  const accessibleChurches = currentUser.isSuperAdmin
+    ? churches
+    : churches.filter(
+        (c) =>
+          c.id === activeChurch.id ||
+          currentUser.memberships?.some((m) => m.churchId === c.id && m.isActive)
+      );
 
   return (
     <header className="bg-[var(--surface-panel)] border-b border-[var(--surface-border)] px-4 sm:px-6 py-2.5 sticky top-0 z-30 transition-colors">
       <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
-        {/* Left: Church Identity (From Single Source of Truth) */}
+        {/* Left: White-Label Church Identity & Multi-Branch Switcher */}
         <div className="flex items-center gap-3 min-w-0 shrink">
-          <div className="w-8 h-8 rounded-[var(--radius)] bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-[var(--accent)] flex items-center justify-center shrink-0">
-            <Landmark className="w-4 h-4" />
+          <div className="w-8 h-8 rounded-[var(--radius)] bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-[var(--accent)] flex items-center justify-center shrink-0 overflow-hidden">
+            {logoSrc ? (
+              <img src={logoSrc} alt={activeChurch.name} className="w-full h-full object-contain" />
+            ) : (
+              <Landmark className="w-4 h-4" />
+            )}
           </div>
           <div className="min-w-0 max-w-[260px] sm:max-w-[360px] lg:max-w-none">
             <h1
               className="font-serif text-[16px] sm:text-[17px] font-semibold text-[var(--text-primary)] leading-tight tracking-tight truncate"
-              title={defaultChurchSettings.churchName}
+              title={activeChurch.name}
             >
-              {defaultChurchSettings.churchName}
+              {activeChurch.name}
             </h1>
-            <p
-              className="text-[12px] text-[var(--text-secondary)] leading-none mt-0.5 truncate"
-              title={defaultChurchSettings.branchName}
-            >
-              {defaultChurchSettings.branchName}
-            </p>
+            {accessibleChurches.length > 1 ? (
+              <select
+                aria-label="Switch active church assembly"
+                value={activeChurch.id}
+                onChange={(e) => {
+                  const chosen = churches.find((c) => c.id === e.target.value);
+                  if (chosen) switchChurch(chosen.id, chosen.shortName, chosen.slug);
+                }}
+                className="text-[11px] text-[var(--text-secondary)] bg-transparent border-0 p-0 focus:outline-none cursor-pointer"
+              >
+                {accessibleChurches.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.shortName} ({c.subscriptionStatus})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p
+                className="text-[12px] text-[var(--text-secondary)] leading-none mt-0.5 truncate"
+                title={currentUser.branchName || activeChurch.shortName}
+              >
+                {currentUser.branchName || activeChurch.shortName}
+              </p>
+            )}
           </div>
         </div>
 
@@ -156,6 +192,18 @@ export const Header: React.FC<HeaderProps> = ({
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
+          {/* Super Admin Portal Shortcut */}
+          {currentUser.isSuperAdmin && (
+            <button
+              onClick={() => navigate('#/super-admin')}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius)] bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 transition"
+              title="Open Super Admin SaaS Portal"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Super Admin</span>
+            </button>
+          )}
+
           {/* Quick Lock Button (with tooltip "Lock App" for keyboard & test accessibility) */}
           <button
             onClick={lockApp}
@@ -164,6 +212,16 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Lock terminal"
           >
             <Lock className="w-4 h-4" />
+          </button>
+
+          {/* Explicit Sign Out (purges tenant offline queue on shared devices) */}
+          <button
+            onClick={() => void logout()}
+            className="p-2 rounded-[var(--radius)] border border-[var(--surface-border)] text-[var(--text-secondary)] hover:text-rose-600 hover:bg-[var(--surface-subtle)] transition"
+            title="Sign out & clear local offline queue"
+            aria-label="Sign out"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </div>

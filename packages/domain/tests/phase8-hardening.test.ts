@@ -199,7 +199,7 @@ describe('Phase 8: Polish & Hardening — Property-Based Money, RLS/Sync, Integr
       const finSecAccess = getModuleAccessForRole('Finance Secretary');
       expect(finSecAccess).toEqual({
         cashbook: 'ENTER_AND_PREPARE',
-        tithes: 'BATCH_AND_INDIVIDUAL',
+        tithes: 'NONE',
         fixedAssets: 'MANAGE_AND_PREPARE',
       });
 
@@ -240,11 +240,13 @@ describe('Phase 8: Polish & Hardening — Property-Based Money, RLS/Sync, Integr
       });
     });
 
-    it('blocks Department Head, Counter, and Admin from reading or syncing individual tithe records (RLS)', () => {
-      // Finance Secretary & Treasurer see all individual records
-      expect(filterTitheRecordsForSyncAndRLS(sampleTitheRecords, 'Finance Secretary')).toHaveLength(1);
+    it('blocks Finance Secretary, Department Head, Counter, and Admin from reading or syncing individual tithe records (RLS)', () => {
+      // Treasurer & Auditor see all individual records
       expect(filterTitheRecordsForSyncAndRLS(sampleTitheRecords, 'Treasurer')).toHaveLength(1);
       expect(filterTitheRecordsForSyncAndRLS(sampleTitheRecords, 'Auditor')).toHaveLength(1);
+
+      // Finance Secretary (Administrator) is restricted from Tithes
+      expect(filterTitheRecordsForSyncAndRLS(sampleTitheRecords, 'Finance Secretary')).toHaveLength(0);
 
       // Pastor depends on per-role church setting
       expect(filterTitheRecordsForSyncAndRLS(sampleTitheRecords, 'Pastor / Elder', true)).toHaveLength(1);

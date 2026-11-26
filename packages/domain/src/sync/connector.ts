@@ -22,6 +22,8 @@ export const PERMANENT_ERROR_CODES = [
   'ALREADY_CLOSED',
   'DUPLICATE_DOCUMENT',
   'INVALID_EXCHANGE_RATE',
+  'PGRST202',
+  '22P02',
 ] as const;
 
 /**

@@ -30,9 +30,9 @@ describe('Lock Screen Redesign & Specification Compliance', () => {
     // Church name
     expect(screen.getByText('Calvary Crystal Church')).toBeDefined();
 
-    // User name ONLY: Kofi Mensah (should NOT have "(Treasurer)")
-    expect(screen.getByText('Kofi Mensah')).toBeDefined();
-    expect(screen.queryByText(/Treasurer/)).toBeNull();
+    // User name ONLY: Agnes De'Graft Dickson (should NOT have "(Chief Accountant)")
+    expect(screen.getByText("Agnes De'Graft Dickson")).toBeDefined();
+    expect(screen.queryByText(/Chief Accountant/)).toBeNull();
 
     // Never displays any default PIN or hint
     expect(screen.queryByText(/Default:/i)).toBeNull();

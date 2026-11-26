@@ -1,4 +1,10 @@
-import type { Role, SyncQueueItem, SyncRejection, ConcurrencyConflict } from '@church/domain';
+import type {
+  Role,
+  SyncQueueItem,
+  SyncRejection,
+  ConcurrencyConflict,
+  ChurchMembership,
+} from '@church/domain';
 
 export interface UserSession {
   readonly id: string;
@@ -7,6 +13,10 @@ export interface UserSession {
   readonly role: Role;
   readonly branchId: string;
   readonly branchName: string;
+  readonly churchId?: string;
+  readonly churchSlug?: string;
+  readonly isSuperAdmin?: boolean;
+  readonly memberships?: readonly ChurchMembership[];
   readonly departmentId?: string;
   readonly deviceId: string;
   readonly devicePrefix: string;

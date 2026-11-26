@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type {
   FixedAssetRecord,
   FixedAssetCategory,
@@ -39,8 +39,9 @@ import {
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
 import { useDemo } from './DemoContext.js';
+import { useTenant } from './TenantContext.js';
 import { useLedger } from './LedgerContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { DEFAULT_CHURCH_ID, loadFromStore, saveToStore } from '../utils/database.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { SEED_FIXED_ASSETS, SEED_DEPRECIATION_RUNS, SEED_ASSET_VERIFICATIONS } from './seedAssets.js';
 
@@ -174,51 +175,63 @@ const FixedAssetsContext = createContext<FixedAssetsContextType | null>(null);
 export const FixedAssetsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
   const { isDemoMode } = useDemo();
+  const { assertWritable } = useTenant();
   const { addEntry, reverseEntry, accounts, trialBalance } = useLedger();
+  const activeChurchId = currentUser.churchId || currentUser.branchId || DEFAULT_CHURCH_ID;
+  const useSeedFallback = isDemoMode || activeChurchId === DEFAULT_CHURCH_ID;
+  const loadedTenantRef = useRef<{ churchId: string; isDemo: boolean }>({
+    churchId: activeChurchId,
+    isDemo: isDemoMode,
+  });
 
   const [assets, setAssets] = useState<FixedAssetRecord[]>(() =>
-    loadFromStore('fixed_assets', isDemoMode, SEED_FIXED_ASSETS)
+    loadFromStore('fixed_assets', isDemoMode, useSeedFallback ? SEED_FIXED_ASSETS : [], activeChurchId)
   );
 
   const [policySettings, setPolicySettings] = useState<AssetPolicySettings>(() =>
-    loadFromStore('asset_policy_settings', isDemoMode, DEFAULT_ASSET_POLICY_SETTINGS)
+    loadFromStore('asset_policy_settings', isDemoMode, DEFAULT_ASSET_POLICY_SETTINGS, activeChurchId)
   );
 
   const [depreciationRuns, setDepreciationRuns] = useState<DepreciationRun[]>(() =>
-    loadFromStore('depreciation_runs', isDemoMode, SEED_DEPRECIATION_RUNS)
+    loadFromStore('depreciation_runs', isDemoMode, useSeedFallback ? SEED_DEPRECIATION_RUNS : [], activeChurchId)
   );
 
   const [verifications, setVerifications] = useState<AssetVerification[]>(() =>
-    loadFromStore('asset_verifications', isDemoMode, SEED_ASSET_VERIFICATIONS)
+    loadFromStore('asset_verifications', isDemoMode, useSeedFallback ? SEED_ASSET_VERIFICATIONS : [], activeChurchId)
   );
 
-  // Sync state when Demo Mode changes
+  // Sync state when tenant or Demo Mode changes before persisting (prevents cross-tenant overwrite, BUG-01)
   useEffect(() => {
-    setAssets(loadFromStore('fixed_assets', isDemoMode, SEED_FIXED_ASSETS));
-    setPolicySettings(loadFromStore('asset_policy_settings', isDemoMode, DEFAULT_ASSET_POLICY_SETTINGS));
-    setDepreciationRuns(loadFromStore('depreciation_runs', isDemoMode, SEED_DEPRECIATION_RUNS));
-    setVerifications(loadFromStore('asset_verifications', isDemoMode, SEED_ASSET_VERIFICATIONS));
-  }, [isDemoMode]);
+    loadedTenantRef.current = { churchId: activeChurchId, isDemo: isDemoMode };
+    setAssets(loadFromStore('fixed_assets', isDemoMode, useSeedFallback ? SEED_FIXED_ASSETS : [], activeChurchId));
+    setPolicySettings(loadFromStore('asset_policy_settings', isDemoMode, DEFAULT_ASSET_POLICY_SETTINGS, activeChurchId));
+    setDepreciationRuns(loadFromStore('depreciation_runs', isDemoMode, useSeedFallback ? SEED_DEPRECIATION_RUNS : [], activeChurchId));
+    setVerifications(loadFromStore('asset_verifications', isDemoMode, useSeedFallback ? SEED_ASSET_VERIFICATIONS : [], activeChurchId));
+  }, [isDemoMode, activeChurchId, useSeedFallback]);
 
-  // Persist assets whenever they change
+  // Persist assets whenever they change (for matching tenant only)
   useEffect(() => {
-    saveToStore('fixed_assets', isDemoMode, assets);
-  }, [assets, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('fixed_assets', isDemoMode, assets, activeChurchId);
+  }, [assets, isDemoMode, activeChurchId]);
 
   // Persist policy settings
   useEffect(() => {
-    saveToStore('asset_policy_settings', isDemoMode, policySettings);
-  }, [policySettings, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('asset_policy_settings', isDemoMode, policySettings, activeChurchId);
+  }, [policySettings, isDemoMode, activeChurchId]);
 
   // Persist depreciation runs
   useEffect(() => {
-    saveToStore('depreciation_runs', isDemoMode, depreciationRuns);
-  }, [depreciationRuns, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('depreciation_runs', isDemoMode, depreciationRuns, activeChurchId);
+  }, [depreciationRuns, isDemoMode, activeChurchId]);
 
   // Persist verifications
   useEffect(() => {
-    saveToStore('asset_verifications', isDemoMode, verifications);
-  }, [verifications, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('asset_verifications', isDemoMode, verifications, activeChurchId);
+  }, [verifications, isDemoMode, activeChurchId]);
 
   // Helper to find account ID by code
   const getAccountIdByCode = useCallback(
@@ -244,6 +257,7 @@ export const FixedAssetsProvider: React.FC<{ children: React.ReactNode }> = ({ c
   // Create new fixed asset
   const createAsset = useCallback(
     (input: CreateAssetInput): FixedAssetRecord => {
+      assertWritable('Register fixed asset');
       const year = new Date(input.acquisitionDate).getFullYear() || 2026;
       const countForYear = assets.filter((a) => a.assetNumber.includes(`AST-${year}`)).length + 1;
       const assetNumber = `AST-${year}-${String(countForYear).padStart(4, '0')}`;
@@ -1374,4 +1388,8 @@ export const useFixedAssets = (): FixedAssetsContextType => {
     } as FixedAssetsContextType;
   }
   return context;
+};
+
+export const useOptionalFixedAssets = (): FixedAssetsContextType | null => {
+  return useContext(FixedAssetsContext);
 };

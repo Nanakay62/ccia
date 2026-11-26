@@ -21,6 +21,7 @@ export interface GenerateFinancialsInput {
   readonly entries: readonly JournalEntry[];
   readonly accounts: readonly Account[];
   readonly funds: readonly Fund[];
+  readonly fundId?: string;
 }
 
 /**
@@ -37,7 +38,11 @@ export function generateIncomeExpenditureStatement(
     entries,
     accounts,
     funds,
+    fundId,
   } = input;
+
+  const isSingleFund = Boolean(fundId && fundId !== 'ALL');
+  const activeFunds = isSingleFund ? funds.filter((f) => f.id === fundId) : funds;
 
   const accountsMap = new Map(accounts.map((a) => [a.id, a]));
 
@@ -50,12 +55,13 @@ export function generateIncomeExpenditureStatement(
   const expenseMap = new Map<string, { code: string; name: string; amount: bigint }>();
   const fundTotals = new Map<string, { income: bigint; expense: bigint }>();
 
-  for (const fund of funds) {
+  for (const fund of activeFunds) {
     fundTotals.set(fund.id, { income: 0n, expense: 0n });
   }
 
   for (const entry of periodEntries) {
     for (const line of entry.lines) {
+      if (isSingleFund && line.fundId !== fundId) continue;
       const acct = accountsMap.get(line.accountId);
       if (!acct) continue;
 
@@ -101,7 +107,7 @@ export function generateIncomeExpenditureStatement(
   const totalExpensePesewas = expenses.reduce((sum, item) => sum + item.amountPesewas, 0n);
   const netSurplusDeficitPesewas = totalIncomePesewas - totalExpensePesewas;
 
-  const fundBreakdown = funds.map((f) => {
+  const fundBreakdown = activeFunds.map((f) => {
     const tot = fundTotals.get(f.id) || { income: 0n, expense: 0n };
     return {
       fundId: f.id,
@@ -136,6 +142,7 @@ export interface GenerateBalanceSheetInput {
   readonly entries: readonly JournalEntry[];
   readonly accounts: readonly Account[];
   readonly funds: readonly Fund[];
+  readonly fundId?: string;
 }
 
 /**
@@ -151,7 +158,11 @@ export function generateBalanceSheet(
     entries,
     accounts,
     funds,
+    fundId,
   } = input;
+
+  const isSingleFund = Boolean(fundId && fundId !== 'ALL');
+  const activeFunds = isSingleFund ? funds.filter((f) => f.id === fundId) : funds;
 
   const accountsMap = new Map(accounts.map((a) => [a.id, a]));
 
@@ -165,7 +176,7 @@ export function generateBalanceSheet(
   const fundIncome = new Map<string, bigint>();
   const fundExpense = new Map<string, bigint>();
 
-  for (const fund of funds) {
+  for (const fund of activeFunds) {
     fundEquity.set(fund.id, 0n);
     fundIncome.set(fund.id, 0n);
     fundExpense.set(fund.id, 0n);
@@ -173,6 +184,7 @@ export function generateBalanceSheet(
 
   for (const entry of validEntries) {
     for (const line of entry.lines) {
+      if (isSingleFund && line.fundId !== fundId) continue;
       const acct = accountsMap.get(line.accountId);
       if (!acct) continue;
 
@@ -254,7 +266,7 @@ export function generateBalanceSheet(
   let unrestrictedFundBalancesPesewas = 0n;
   let restrictedFundBalancesPesewas = 0n;
 
-  const fundBalances = funds.map((f) => {
+  const fundBalances = activeFunds.map((f) => {
     const eq = fundEquity.get(f.id) || 0n;
     const inc = fundIncome.get(f.id) || 0n;
     const exp = fundExpense.get(f.id) || 0n;
@@ -398,7 +410,8 @@ export function generateFundBalanceReport(
 export function generateCashFlowSummary(
   input: GenerateFinancialsInput
 ): CashFlowReport {
-  const { periodStart, periodEnd, entries, accounts } = input;
+  const { periodStart, periodEnd, entries, accounts, fundId } = input;
+  const isSingleFund = Boolean(fundId && fundId !== 'ALL');
   const accountsMap = new Map(accounts.map((a) => [a.id, a]));
 
   const periodEntries = entries.filter(
@@ -418,6 +431,7 @@ export function generateCashFlowSummary(
   // Track cash accounts (1010, 1020, 1030, 1040, 1050)
   for (const entry of periodEntries) {
     const hasCashMovement = entry.lines.some((l) => {
+      if (isSingleFund && l.fundId !== fundId) return false;
       const a = accountsMap.get(l.accountId);
       return a?.isBankOrCash;
     });
@@ -425,6 +439,7 @@ export function generateCashFlowSummary(
     if (!hasCashMovement) continue;
 
     for (const line of entry.lines) {
+      if (isSingleFund && line.fundId !== fundId) continue;
       const acct = accountsMap.get(line.accountId);
       if (!acct || acct.isBankOrCash) continue;
 
@@ -480,6 +495,7 @@ export function generateCashFlowSummary(
 
   for (const entry of entries) {
     for (const line of entry.lines) {
+      if (isSingleFund && line.fundId !== fundId) continue;
       const acct = accountsMap.get(line.accountId);
       if (!acct?.isBankOrCash) continue;
 

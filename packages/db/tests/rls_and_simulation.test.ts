@@ -107,9 +107,9 @@ describe('Phase 8 Hardening Suite: Database RLS Matrix, Sync Rules & Full Multi-
     ];
     expect(roles).toHaveLength(7);
 
-    // Individual giving privacy: Counter and Department Head cannot read individual giving
+    // Individual giving privacy: Finance Secretary (Administrator), Counter, and Department Head cannot read individual giving
     expect(hasPermission('Treasurer', 'members:view_individual_giving')).toBe(true);
-    expect(hasPermission('Finance Secretary', 'members:view_individual_giving')).toBe(true);
+    expect(hasPermission('Finance Secretary', 'members:view_individual_giving')).toBe(false);
     expect(hasPermission('Pastor / Elder', 'members:view_individual_giving')).toBe(true);
     expect(hasPermission('Auditor', 'members:view_individual_giving')).toBe(true);
     expect(hasPermission('Counter', 'members:view_individual_giving')).toBe(false);
@@ -363,5 +363,43 @@ describe('Phase 8 Hardening Suite: Database RLS Matrix, Sync Rules & Full Multi-
     const elapsedMs = performance.now() - startTime;
     // Full multi-year simulation with 245+ entries, trial balances, closing engine, and SHA-256 pack completes well under 500ms
     expect(elapsedMs).toBeLessThan(1500);
+  });
+
+  it('5. verifies migration 20261116000003 enforces tenant RLS, auth-bound RPCs, grace-period/HQ cascade, and all Sync RPCs', () => {
+    const migrationPath = path.resolve(
+      __dirname,
+      '../supabase/migrations/20261116000003_security_rls_rpc_remediation.sql'
+    );
+    const sql = fs.readFileSync(migrationPath, 'utf-8');
+
+    // Helper functions & grace-period / parent-HQ cascade subscription check
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION is_tenant_subscription_writable(target_church_id UUID)');
+    expect(sql).toContain('parent_church_id');
+    expect(sql).toContain('grace_period_days');
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION current_authenticated_actor_id()');
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION current_actor_role_in_church(target_church_id UUID)');
+
+    // Hardened tenant-isolated RLS policies and append-only audit logs
+    expect(sql).toContain('CREATE POLICY "journal_entries_tenant_select" ON journal_entries');
+    expect(sql).toContain('CREATE POLICY "vouchers_tenant_write" ON vouchers');
+    expect(sql).toContain('CREATE POLICY "payroll_runs_tenant_write" ON payroll_runs');
+    expect(sql).toContain('CREATE POLICY churches_super_admin_write_policy ON churches');
+    expect(sql).toContain('CREATE POLICY audit_logs_read_policy ON audit_logs');
+    expect(sql).toContain('CREATE POLICY audit_logs_insert_policy ON audit_logs');
+
+    // Auth-bound SECURITY DEFINER RPCs for all Sync actions
+    const expectedRpcs = [
+      'post_journal_entry',
+      'submit_counting_sheet',
+      'update_member_with_conflict_check',
+      'close_period_with_doctor_check',
+      'approve_requisition',
+      'update_vendor',
+      'update_budget',
+      'process_payroll',
+    ];
+    for (const rpc of expectedRpcs) {
+      expect(sql).toContain(`CREATE OR REPLACE FUNCTION ${rpc}(`);
+    }
   });
 });

@@ -774,8 +774,70 @@ export function diagnoseLedger(input: DoctorDiagnosticInput): DoctorReport {
   }
 
   // =========================================================================
-  // STEP 9: SOURCE BREAKDOWN (USER / DEVICE / DOC TYPE)
+  // STEP 9: FUND ACCOUNTING INTEGRITY & SOURCE BREAKDOWN (USER / DEVICE / DOC TYPE)
   // =========================================================================
+  if (byFund.length > 0) {
+    const unbalancedEntryIds = new Set(unbalancedEntries.map((u) => u.entry.id));
+
+    for (const fund of byFund) {
+      const offendingEntries: JournalEntry[] = [];
+      const crossFundEntries: JournalEntry[] = [];
+
+      for (const entry of input.entries) {
+        let eFundDr = 0n;
+        let eFundCr = 0n;
+        for (const line of entry.lines) {
+          if (line.fundId === fund.fundId) {
+            eFundDr += line.debitAmountGhs;
+            eFundCr += line.creditAmountGhs;
+          }
+        }
+        if (eFundDr !== eFundCr) {
+          offendingEntries.push(entry);
+          if (!unbalancedEntryIds.has(entry.id)) {
+            crossFundEntries.push(entry);
+          }
+        }
+      }
+
+      // Emit a Rule 9 fund-accounting ERROR whenever balanced cross-fund entries throw this fund out of balance
+      // or whenever the consolidated ledger nets to zero yet this fund is out of balance.
+      if (crossFundEntries.length > 0 || overallDifference === 0n) {
+        const flagged = crossFundEntries.length > 0 ? crossFundEntries : offendingEntries;
+        const absFundDiff = fund.differenceGhs < 0n ? -fund.differenceGhs : fund.differenceGhs;
+        const docNumbers = flagged.map((e) => e.documentNumber);
+        const dates = Array.from(new Set(flagged.map((e) => e.entryDate)));
+
+        findings.push({
+          id: `finding-r9-fund-imbalance-${fund.fundId}`,
+          ruleNumber: 9,
+          severity: 'ERROR',
+          title: `Fund Out of Balance: ${fund.fundName}`,
+          description: `${fund.fundName} debits and credits do not match (difference: GHS ${toMajorUnitsString(absFundDiff)}). ${
+            docNumbers.length > 0
+              ? `Flagged cross-fund entries: ${docNumbers.slice(0, 5).join(', ')}${docNumbers.length > 5 ? ` (+${docNumbers.length - 5} more)` : ''}.`
+              : 'Review lines allocated to this fund.'
+          }`,
+          probableCause: `Journal entry posted debits and credits across different funds without balancing Interfund Due To / Due From (2020) clearing lines.`,
+          recommendedFix: `Open the flagged entry and either assign matching funds to all lines or add offsetting Interfund Due To / Due From (2020) clearing lines in each fund.`,
+          evidence: {
+            entryIds: flagged.map((e) => e.id),
+            documentNumbers: docNumbers,
+            dates,
+            amountsPesewas: [fund.differenceGhs],
+            details: {
+              fundId: fund.fundId,
+              fundName: fund.fundName,
+              differenceGhs: fund.differenceGhs.toString(),
+            },
+          },
+          relatedEntryId: flagged[0]?.id ?? null,
+          likelihoodScore: 96,
+        });
+      }
+    }
+  }
+
   if (bySource.length > 0 && absUnexplained > 0n) {
     for (const src of bySource) {
       if (src.differenceGhs !== 0n) {
@@ -1030,9 +1092,15 @@ export function diagnoseLedger(input: DoctorDiagnosticInput): DoctorReport {
   const finalUnexplained = overallDifference - explainedDifference;
   const isClean = overallDifference === 0n && findings.filter((f) => f.severity === 'ERROR').length === 0;
 
+  const errorCount = rankedFindings.filter((f) => f.severity === 'ERROR').length;
+  const warningCount = rankedFindings.filter((f) => f.severity === 'WARNING').length;
   const plainLanguageSummary = isClean
     ? 'Trial Balance is Healthy: All debits equal credits in base currency (GHS) and per fund. No structural errors detected.'
-    : `Difference: GHS ${toMajorUnitsString(overallDifference)}. Explained: GHS ${toMajorUnitsString(explainedDifference)}. Unexplained: GHS ${toMajorUnitsString(finalUnexplained)}. Found ${rankedFindings.length} diagnostic findings.`;
+    : overallDifference !== 0n
+      ? `Difference: GHS ${toMajorUnitsString(overallDifference)}. Explained: GHS ${toMajorUnitsString(explainedDifference)}. Unexplained: GHS ${toMajorUnitsString(finalUnexplained)}. Found ${rankedFindings.length} diagnostic findings.`
+      : byFund.length > 0
+        ? `Consolidated debits equal credits, but ${byFund.length} fund(s) are out of balance. Found ${errorCount} error(s) and ${warningCount} warning(s).`
+        : `Consolidated trial balance is balanced, but ${errorCount} integrity error(s) and ${warningCount} warning(s) were detected.`;
 
   return {
     runId,

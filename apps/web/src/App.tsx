@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext.js';
+import { useTenant } from './context/TenantContext.js';
 import { useDemo } from './context/DemoContext.js';
 import { Header } from './components/Header.js';
 import { Navigation, type NavTab } from './components/Navigation.js';
@@ -14,6 +15,7 @@ import { X } from 'lucide-react';
 import { useModalEscape } from './utils/useModalEscape.js';
 import { defaultChurchSettings } from './config/churchSettings.js';
 import { RouterProvider, useRouter } from './context/RouterContext.js';
+import { hasPermission } from '@church/domain';
 
 // View Imports
 import { DashboardOverview } from './components/dashboard/DashboardOverview.js';
@@ -27,6 +29,7 @@ import { ReportsView } from './components/reports/ReportsView.js';
 import { BudgetManagerView } from './components/budgets/BudgetManagerView.js';
 import { PayrollView } from './components/payroll/PayrollView.js';
 import { CashbookView } from './components/cashbook/CashbookView.js';
+import { OfferingsView } from './components/offerings/OfferingsView.js';
 import { TithesView } from './components/tithes/TithesView.js';
 import { FixedAssetsView } from './components/assets/FixedAssetsView.js';
 import { SettingsView } from './components/SectionViews.js';
@@ -61,9 +64,19 @@ import { ItSecurityChecklistPage } from './components/security/ItSecurityCheckli
 import { SodExceptionsReportPage } from './components/security/SodExceptionsReportPage.js';
 import { SecurityEventsPage } from './components/security/SecurityEventsPage.js';
 import { VersionGateBanner } from './components/sync/VersionGateBanner.js';
+import { LandingPageView } from './components/landing/LandingPageView.js';
+import { SuperAdminView } from './components/superadmin/SuperAdminView.js';
 
 const AppContent: React.FC = () => {
-  const { isLocked, currentUser, reAuthGateState, confirmReAuth, cancelReAuth } = useAuth();
+  const { isLocked, currentUser, reAuthGateState, confirmReAuth, cancelReAuth, lockApp } = useAuth();
+  const {
+    activeChurch,
+    subscriptionAccess,
+    setPreviewSlug,
+    superAdminSession,
+    exitSuperAdminSession,
+    announcements,
+  } = useTenant();
   const { isDemoMode, requestExitDemoMode, isWizardDismissed, restoreWizard } = useDemo();
   const { trialBalance, goLiveReadiness } = useLedger();
   const { triggerSync, isSyncing, isOnline, pendingUploadCount, needsAttentionCount } = useSync();
@@ -126,12 +139,48 @@ const AppContent: React.FC = () => {
   }, [isDark]);
 
   useEffect(() => {
-    document.title = isDemoMode
-      ? `[DEMO] ${defaultChurchSettings.churchName}`
-      : defaultChurchSettings.churchName;
-  }, [isDemoMode]);
+    const titleBase = activeChurch.name || defaultChurchSettings.churchName;
+    document.title = isDemoMode ? `[DEMO] ${titleBase}` : titleBase;
+  }, [isDemoMode, activeChurch.name]);
 
-  if (isLocked) {
+  useEffect(() => {
+    if (route.type === 'login') {
+      setPreviewSlug(route.slug || null);
+    } else {
+      setPreviewSlug(null);
+    }
+  }, [route, setPreviewSlug]);
+
+  if (route.type === 'landing') {
+    return (
+      <LandingPageView
+        onNavigateLogin={(slug) => {
+          lockApp();
+          navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
+        }}
+        onNavigateApp={() => navigate('#/dashboard')}
+        onNavigateSuperAdmin={() => navigate('#/super-admin')}
+      />
+    );
+  }
+
+  if (route.type === 'super-admin') {
+    return (
+      <SuperAdminView
+        selectedChurchId={route.churchId}
+        onSelectChurch={(cid) =>
+          navigate(cid ? `#/super-admin/churches/${encodeURIComponent(cid)}` : '#/super-admin')
+        }
+        onBackToApp={() => navigate('#/dashboard')}
+        onOpenBrandedLogin={(slug) => {
+          lockApp();
+          navigate(`#/c/${encodeURIComponent(slug)}`);
+        }}
+      />
+    );
+  }
+
+  if (route.type === 'login' || isLocked) {
     return <LockScreen />;
   }
 
@@ -139,6 +188,64 @@ const AppContent: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-[var(--surface-ground)] text-[var(--text-primary)] transition-colors">
       {/* Offline Device Version Gate Banner (Spec Section D) */}
       <VersionGateBanner />
+
+      {/* Super Admin Workspace Session Banner */}
+      {superAdminSession.active && superAdminSession.churchId === activeChurch.id && (
+        <div
+          role="status"
+          className="bg-[#1e3a8a] text-white px-4 py-2 text-[13px] flex flex-wrap items-center justify-between gap-2 font-medium z-50 border-b border-blue-900"
+        >
+          <span>
+            Super admin session. Actions are logged.
+            {superAdminSession.reason ? ` — Reason: ${superAdminSession.reason}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              exitSuperAdminSession();
+              navigate('#/super-admin');
+            }}
+            className="px-2.5 py-0.5 rounded bg-white text-[#1e3a8a] text-xs font-semibold hover:bg-blue-50"
+          >
+            Return to Control Plane
+          </button>
+        </div>
+      )}
+
+      {/* Platform Announcements Banner */}
+      {announcements
+        .filter((a) => a.isActive && (!a.targetChurchId || a.targetChurchId === activeChurch.id))
+        .slice(0, 1)
+        .map((ann) => (
+          <div
+            key={ann.id}
+            role="note"
+            className="bg-[var(--surface-subtle)] border-b border-[var(--surface-border)] px-4 py-1.5 text-[13px] text-[var(--text-primary)] flex items-center justify-between gap-2"
+          >
+            <span>
+              <strong>{ann.title}:</strong> {ann.message}
+            </span>
+          </div>
+        ))}
+
+      {/* Subscription Read-Only Enforcement Banner */}
+      {subscriptionAccess.isExpired && (
+        <div
+          role="alert"
+          className="bg-rose-600 text-white px-4 py-2 text-[13px] flex items-center justify-between font-medium z-40"
+        >
+          <span>{subscriptionAccess.bannerMessage}</span>
+          {currentUser.isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => navigate('#/super-admin')}
+              className="px-2.5 py-0.5 rounded bg-white text-rose-700 text-xs font-bold"
+            >
+              Renew in Super Admin
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Demo Warning Strip across top of every screen */}
       {isDemoMode && (
@@ -230,13 +337,40 @@ const AppContent: React.FC = () => {
               {route.type === 'new-receipt' && <NewReceiptPage />}
               {route.type === 'new-payment' && <NewPaymentPage />}
               {route.type === 'reconciliation' && <BankReconciliationDetailPage id={route.id} />}
-              {route.type === 'tithe-batch' && <TitheBatchDetailPage id={route.id} />}
-              {route.type === 'new-tithe-batch' && <NewTitheBatchPage />}
-              {route.type === 'tithe-record' && <TitheRecordDetailPage id={route.id} />}
+              {(route.type === 'tithe-batch' || route.type === 'new-tithe-batch' || route.type === 'tithe-record') &&
+              !(
+                hasPermission(currentUser.role, 'tithes:view_summary') ||
+                hasPermission(currentUser.role, 'tithes:view_individual') ||
+                hasPermission(currentUser.role, 'tithes:record_batch')
+              ) ? (
+                <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                  <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                  <p className="text-[13px] text-[var(--text-secondary)]">
+                    Tithes and counting room records are restricted for your role ({currentUser.role}).
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {route.type === 'tithe-batch' && <TitheBatchDetailPage id={route.id} />}
+                  {route.type === 'new-tithe-batch' && <NewTitheBatchPage />}
+                  {route.type === 'tithe-record' && <TitheRecordDetailPage id={route.id} />}
+                </>
+              )}
               {route.type === 'asset' && <AssetDetailPage id={route.id} />}
               {route.type === 'new-asset' && <NewAssetPage />}
               {route.type === 'member' && <MemberDetailPage id={route.id} />}
-              {route.type === 'journal-entry' && <JournalEntryDetailPage id={route.id} />}
+              {route.type === 'journal-entry' &&
+                (currentUser.role === 'Pastor / Elder' ||
+                !(hasPermission(currentUser.role, 'ledger:post_entry') || hasPermission(currentUser.role, 'reports:view_financial')) ? (
+                  <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                    <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                    <p className="text-[13px] text-[var(--text-secondary)]">
+                      Journal &amp; Ledger records are restricted to Finance and Audit officers.
+                    </p>
+                  </div>
+                ) : (
+                  <JournalEntryDetailPage id={route.id} />
+                ))}
               {route.type === 'budget-line' && <BudgetLineDetailPage id={route.id} />}
               {route.type === 'opening-balances' && <OpeningBalancesPage />}
               {route.type === 'imports' && <DataImportPage initialBatchId={route.id} />}
@@ -255,15 +389,79 @@ const AppContent: React.FC = () => {
                   {activeTab === 'dashboard' && (
                     <DashboardOverview onNavigate={(t) => navigateToTab(t as NavTab)} />
                   )}
-                  {activeTab === 'ledger' && <LedgerView />}
-                  {activeTab === 'trial-balance' && (
-                    <TrialBalanceView onNavigateToDoctor={() => navigateToTab('doctor')} />
-                  )}
+                  {activeTab === 'ledger' &&
+                    (currentUser.role === 'Pastor / Elder' ||
+                    !(
+                      hasPermission(currentUser.role, 'ledger:post_entry') ||
+                      hasPermission(currentUser.role, 'reports:view_financial')
+                    ) ? (
+                      <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                        <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Journal &amp; Ledger access is not enabled for {currentUser.role}.
+                        </p>
+                      </div>
+                    ) : (
+                      <LedgerView />
+                    ))}
+                  {activeTab === 'trial-balance' &&
+                    (currentUser.role === 'Pastor / Elder' ||
+                    !hasPermission(currentUser.role, 'reports:view_financial') ? (
+                      <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                        <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Trial Balance access is not enabled for {currentUser.role}.
+                        </p>
+                      </div>
+                    ) : (
+                      <TrialBalanceView onNavigateToDoctor={() => navigateToTab('doctor')} />
+                    ))}
                   {activeTab === 'doctor' && (
                     <DoctorView onNavigateToJournal={() => navigateToTab('ledger')} />
                   )}
-                  {activeTab === 'counting' && <CountingSheetView />}
-                  {activeTab === 'tithes' && <TithesView />}
+                  {activeTab === 'counting' &&
+                    (!(
+                      hasPermission(currentUser.role, 'income:create_counting_sheet') ||
+                      hasPermission(currentUser.role, 'income:enter_giving')
+                    ) ? (
+                      <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                        <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Counting Sheets are restricted to Counting Team and Chief Accountant.
+                        </p>
+                      </div>
+                    ) : (
+                      <CountingSheetView />
+                    ))}
+                  {activeTab === 'offerings' &&
+                    (!(
+                      hasPermission(currentUser.role, 'offerings:view_summary') ||
+                      hasPermission(currentUser.role, 'offerings:record')
+                    ) ? (
+                      <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                        <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Offerings access is not enabled for {currentUser.role}.
+                        </p>
+                      </div>
+                    ) : (
+                      <OfferingsView />
+                    ))}
+                  {activeTab === 'tithes' &&
+                    (!(
+                      hasPermission(currentUser.role, 'tithes:view_summary') ||
+                      hasPermission(currentUser.role, 'tithes:view_individual') ||
+                      hasPermission(currentUser.role, 'tithes:record_batch')
+                    ) ? (
+                      <div className="p-8 rounded-[6px] border border-[var(--surface-border)] bg-[var(--surface-panel)] text-center space-y-2">
+                        <h2 className="font-serif text-lg font-semibold">Access Restricted</h2>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Tithes access is not enabled for {currentUser.role}.
+                        </p>
+                      </div>
+                    ) : (
+                      <TithesView />
+                    ))}
                   {activeTab === 'expenses' && <ExpensesView />}
                   {activeTab === 'cashbook' && <CashbookView />}
                   {activeTab === 'giving' && <GivingDirectoryView />}

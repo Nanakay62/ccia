@@ -8,7 +8,7 @@ import { StatusDot } from '../ui/StatusDot.js';
 import { formatDate } from '../../utils/formatters.js';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog.js';
 import { useRouter } from '../../context/RouterContext.js';
-import type { TitheBatch } from '@church/domain';
+import { hasPermission, type TitheBatch } from '@church/domain';
 
 export const TitheBatchesTab: React.FC = () => {
   const { batches, postBatch, deleteDraftBatch } = useTithes();
@@ -48,8 +48,7 @@ export const TitheBatchesTab: React.FC = () => {
     setBatchToDelete(null);
   };
 
-  const canManageBatches =
-    currentUser?.role === 'Finance Secretary' || currentUser?.role === 'Treasurer';
+  const canManageBatches = hasPermission(currentUser?.role || 'Counter', 'tithes:record_batch');
 
   return (
     <div className="space-y-4">

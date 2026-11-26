@@ -86,6 +86,7 @@ describe('Phase 8: End-to-End Hardening, Budget Rollover, SoD Report & Security 
     expect(screen.getByText(/Total Recorded SoD Events/i)).toBeDefined();
     expect(screen.getAllByText(/Blocked Self-Approval Attempts/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Logged Treasurer Overrides/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Export Excel for Auditor/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /Export CSV for Auditor/i })).toBeDefined();
   });
 

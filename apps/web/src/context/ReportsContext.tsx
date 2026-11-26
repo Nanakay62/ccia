@@ -34,7 +34,10 @@ import {
 import { useLedger } from './LedgerContext.js';
 import { useGiving } from './GivingContext.js';
 import { useAuth } from './AuthContext.js';
+import { useTenant } from './TenantContext.js';
 import { useSync } from './SyncContext.js';
+import { isDefaultTenant } from '../utils/database.js';
+import { defaultChurchSettings } from '../config/churchSettings.js';
 import { exportReportToPdf } from '../utils/exports/pdf.js';
 import { exportReportToExcel } from '../utils/exports/excel.js';
 import { exportReportToWord } from '../utils/exports/word.js';
@@ -130,7 +133,11 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const { accounts, funds, entries, trialBalance } = useLedger();
   const { members, pledges, givingRecords, countingSheets } = useGiving();
   const { currentUser } = useAuth();
+  const { activeChurch, activeChurchId } = useTenant();
   const { enqueueItem } = useSync();
+  const tenantChurchName = activeChurch.name;
+  const tenantBranchName = activeChurch.shortName;
+  const tenantTaxRegNumber = isDefaultTenant(activeChurchId) ? defaultChurchSettings.taxRegNumber : '';
 
   const [activeReport, setActiveReport] = useState<ReportType>('INCOME_EXPENDITURE');
   const [periodStart, setPeriodStart] = useState('2026-10-01');
@@ -195,6 +202,8 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setApprovedBy(null);
   }, []);
 
+  const activeFundFilter = selectedFundId === 'ALL' ? undefined : selectedFundId;
+
   // Filter entries if a specific fund is selected (or ALL)
   const filteredEntries = useMemo(() => {
     if (selectedFundId === 'ALL') return entries;
@@ -204,23 +213,29 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // 1. Income & Expenditure
   const incomeExpenditure = useMemo(() => {
     return generateIncomeExpenditureStatement({
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
       periodStart,
       periodEnd,
       entries: filteredEntries,
       accounts,
       funds,
+      fundId: activeFundFilter,
     });
-  }, [periodStart, periodEnd, filteredEntries, accounts, funds]);
+  }, [tenantChurchName, tenantBranchName, periodStart, periodEnd, filteredEntries, accounts, funds, activeFundFilter]);
 
   // 2. Balance Sheet
   const balanceSheet = useMemo(() => {
     return generateBalanceSheet({
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
       asOfDate,
       entries: filteredEntries,
       accounts,
       funds,
+      fundId: activeFundFilter,
     });
-  }, [asOfDate, filteredEntries, accounts, funds]);
+  }, [tenantChurchName, tenantBranchName, asOfDate, filteredEntries, accounts, funds, activeFundFilter]);
 
   // 3. Fund Balance Report
   const fundBalance = useMemo(() => {
@@ -262,8 +277,9 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       entries: filteredEntries,
       accounts,
       funds,
+      fundId: activeFundFilter,
     });
-  }, [periodStart, periodEnd, filteredEntries, accounts, funds]);
+  }, [periodStart, periodEnd, filteredEntries, accounts, funds, activeFundFilter]);
 
   // 6. Giving Summary
   const givingSummary = useMemo(() => {
@@ -362,6 +378,8 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // 10. Denomination USD Summary Report
   const denominationUsdSummary = useMemo(() => {
     return generateDenominationUsdSummaryReport({
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
       asOfDate,
       periodStart,
       periodEnd,
@@ -370,7 +388,7 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
       incomeExpenditure,
       balanceSheet,
     });
-  }, [asOfDate, periodStart, periodEnd, usdExchangeRate, usdRateBasis, incomeExpenditure, balanceSheet]);
+  }, [tenantChurchName, tenantBranchName, asOfDate, periodStart, periodEnd, usdExchangeRate, usdRateBasis, incomeExpenditure, balanceSheet]);
 
   // Audit logging helper
   const logReportAudit = useCallback(
@@ -447,156 +465,33 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIssuedReports((prev) => [newSnapshot, ...prev]);
   }, [activeReport, periodStart, periodEnd, currencyMode, preparedBy, certifiedBy, incomeExpenditure, logReportAudit]);
 
-  // Offline Export Handlers
-  const exportCurrentPdf = useCallback(async () => {
-    logReportAudit('EXPORT_PDF', `Exported ${activeReport} statement to PDF`);
-    const isUsd = currencyMode === 'USD_SUMMARY';
+  // Shared multi-format export descriptor so PDF, Excel, Word, and CSV share exact same figures
+  const buildCurrentReportExport = useCallback((): {
+    filename: string;
+    reportTitle: string;
+    periodText: string;
+    currency: 'GHS' | 'USD';
+    columns: {
+      header: string;
+      key: string;
+      pdfWidth: number;
+      excelWidth: number;
+      align?: 'left' | 'center' | 'right';
+      isCurrency?: boolean;
+    }[];
+    numericRows: Record<string, string | number>[];
+    summaryRows: { label: string; valueNum: number; valueFormatted: string }[];
+    disclosureFootnote?: string;
+  } => {
+    const isUsd = activeReport === 'USD_SUMMARY' || currencyMode === 'USD_SUMMARY';
+    const curr: 'GHS' | 'USD' = isUsd && (activeReport === 'INCOME_EXPENDITURE' || activeReport === 'USD_SUMMARY') ? 'USD' : 'GHS';
+    const fmtCurr = (minor: bigint, currencyUnit: 'GHS' | 'USD' = curr) => {
+      const n = Number(minor) / 100;
+      return currencyUnit === 'USD' ? `$${n.toFixed(2)}` : `GHS ${n.toFixed(2)}`;
+    };
 
     if (activeReport === 'INCOME_EXPENDITURE' || activeReport === 'USD_SUMMARY') {
-      const data = isUsd
-        ? [
-            ...denominationUsdSummary.statementOfActivities.mainIncomeLines.map((l) => ({
-              category: 'Income',
-              name: l.name,
-              amount: `$${(Number(l.amountUsdCents) / 100).toFixed(2)}`,
-            })),
-            ...denominationUsdSummary.statementOfActivities.mainExpenseLines.map((l) => ({
-              category: 'Expenditure',
-              name: l.name,
-              amount: `$${(Number(l.amountUsdCents) / 100).toFixed(2)}`,
-            })),
-          ]
-        : [
-            ...incomeExpenditure.incomes.map((i) => ({
-              category: 'Income',
-              name: `${i.accountCode} - ${i.accountName}`,
-              amount: `GHS ${(Number(i.amountPesewas) / 100).toFixed(2)}`,
-            })),
-            ...incomeExpenditure.expenses.map((e) => ({
-              category: 'Expenditure',
-              name: `${e.accountCode} - ${e.accountName}`,
-              amount: `GHS ${(Number(e.amountPesewas) / 100).toFixed(2)}`,
-            })),
-          ];
-
-      const netSurplusStr = isUsd
-        ? `$${(Number(denominationUsdSummary.statementOfActivities.netSurplusDeficitUsdCents) / 100).toFixed(2)}`
-        : `GHS ${(Number(incomeExpenditure.netSurplusDeficitPesewas) / 100).toFixed(2)}`;
-
-      await exportReportToPdf({
-        filename: `income-expenditure-${periodStart}-${periodEnd}`,
-        reportTitle: isUsd ? 'Statement of Activities (USD Summary Translation)' : 'Statement of Income and Expenditure',
-        periodText: `${periodStart} to ${periodEnd}`,
-        currency: isUsd ? 'USD' : 'GHS',
-        columns: [
-          { header: 'Category', key: 'category', width: 100 },
-          { header: 'Account / Description', key: 'name', width: 260 },
-          { header: 'Amount', key: 'amount', width: 140, align: 'right' },
-        ],
-        data,
-        summaryRows: [{ label: 'Net Operating Surplus / (Deficit):', value: netSurplusStr }],
-        disclosureFootnote: isUsd ? denominationUsdSummary.mandatoryDisclosureFootnote : undefined,
-      });
-    } else if (activeReport === 'BALANCE_SHEET') {
-      const data = [
-        ...balanceSheet.currentAssets.map((a) => ({
-          group: 'Current Assets',
-          name: `${a.accountCode} - ${a.accountName}`,
-          amount: `GHS ${(Number(a.amountPesewas) / 100).toFixed(2)}`,
-        })),
-        ...balanceSheet.currentLiabilities.map((l) => ({
-          group: 'Current Liabilities',
-          name: `${l.accountCode} - ${l.accountName}`,
-          amount: `GHS ${(Number(l.amountPesewas) / 100).toFixed(2)}`,
-        })),
-        ...balanceSheet.fundBalances.map((f) => ({
-          group: `Fund Balances (${f.fundType})`,
-          name: f.fundName,
-          amount: `GHS ${(Number(f.balancePesewas) / 100).toFixed(2)}`,
-        })),
-      ];
-
-      await exportReportToPdf({
-        filename: `balance-sheet-${asOfDate}`,
-        reportTitle: 'Statement of Financial Position (Balance Sheet)',
-        periodText: `As of ${asOfDate}`,
-        currency: 'GHS',
-        columns: [
-          { header: 'Classification', key: 'group', width: 120 },
-          { header: 'Account / Fund Name', key: 'name', width: 240 },
-          { header: 'Amount (GHS)', key: 'amount', width: 140, align: 'right' },
-        ],
-        data,
-        summaryRows: [
-          { label: 'Total Assets:', value: `GHS ${(Number(balanceSheet.totalAssetsPesewas) / 100).toFixed(2)}` },
-          { label: 'Total Liabilities & Fund Balances:', value: `GHS ${(Number(balanceSheet.totalLiabilitiesAndFundsPesewas) / 100).toFixed(2)}` },
-        ],
-      });
-    } else if (activeReport === 'TRIAL_BALANCE') {
-      const data = trialBalance.accounts.map((a) => ({
-        code: a.accountCode,
-        name: a.accountName,
-        type: a.accountType,
-        debit: a.debitGhs > 0n ? (Number(a.debitGhs) / 100).toFixed(2) : '-',
-        credit: a.creditGhs > 0n ? (Number(a.creditGhs) / 100).toFixed(2) : '-',
-      }));
-      await exportReportToPdf({
-        filename: `trial-balance-${asOfDate}`,
-        reportTitle: 'Trial Balance of Accounts',
-        periodText: `As of ${asOfDate}`,
-        currency: 'GHS',
-        columns: [
-          { header: 'Code', key: 'code', width: 65 },
-          { header: 'Account Name', key: 'name', width: 225 },
-          { header: 'Type', key: 'type', width: 80 },
-          { header: 'Debit (GHS)', key: 'debit', width: 75, align: 'right' },
-          { header: 'Credit (GHS)', key: 'credit', width: 75, align: 'right' },
-        ],
-        data,
-        summaryRows: [
-          { label: 'Total Debits:', value: `GHS ${(Number(trialBalance.totalDebitsGhs) / 100).toFixed(2)}` },
-          { label: 'Total Credits:', value: `GHS ${(Number(trialBalance.totalCreditsGhs) / 100).toFixed(2)}` },
-        ],
-      });
-    } else {
-      // Default report export
-      const rows = incomeExpenditure.incomes.map((i) => ({
-        code: i.accountCode,
-        name: i.accountName,
-        amount: (Number(i.amountPesewas) / 100).toFixed(2),
-      }));
-      await exportReportToPdf({
-        filename: `${activeReport.toLowerCase()}-${periodEnd}`,
-        reportTitle: activeReport.replace(/_/g, ' '),
-        periodText: `${periodStart} to ${periodEnd}`,
-        currency: 'GHS',
-        columns: [
-          { header: 'Code', key: 'code', width: 80 },
-          { header: 'Description', key: 'name', width: 280 },
-          { header: 'Amount (GHS)', key: 'amount', width: 140, align: 'right' },
-        ],
-        data: rows,
-      });
-    }
-  }, [
-    activeReport,
-    currencyMode,
-    usdExchangeRate,
-    usdRateBasis,
-    periodStart,
-    periodEnd,
-    asOfDate,
-    incomeExpenditure,
-    balanceSheet,
-    denominationUsdSummary,
-  ]);
-
-  const exportCurrentExcel = useCallback(async () => {
-    logReportAudit('EXPORT_EXCEL', `Exported ${activeReport} statement to Excel`);
-    const isUsd = currencyMode === 'USD_SUMMARY';
-
-    if (activeReport === 'INCOME_EXPENDITURE' || activeReport === 'USD_SUMMARY') {
-      const data = isUsd
+      const numericRows = isUsd
         ? [
             ...denominationUsdSummary.statementOfActivities.mainIncomeLines.map((l) => ({
               category: 'Income',
@@ -622,33 +517,60 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
             })),
           ];
 
-      const netSurplusNum = isUsd
-        ? Number(denominationUsdSummary.statementOfActivities.netSurplusDeficitUsdCents) / 100
-        : Number(incomeExpenditure.netSurplusDeficitPesewas) / 100;
+      const netMinor = isUsd
+        ? denominationUsdSummary.statementOfActivities.netSurplusDeficitUsdCents
+        : incomeExpenditure.netSurplusDeficitPesewas;
 
-      await exportReportToExcel({
-        filename: `income-expenditure-${periodStart}-${periodEnd}`,
-        reportTitle: isUsd ? 'Statement of Activities (USD Summary Translation)' : 'Statement of Income and Expenditure',
+      return {
+        filename: `${isUsd ? 'usd-summary' : 'income-expenditure'}-${periodStart}-${periodEnd}`,
+        reportTitle: isUsd
+          ? 'Statement of Activities (USD Summary Translation)'
+          : 'Statement of Income and Expenditure',
         periodText: `${periodStart} to ${periodEnd}`,
         currency: isUsd ? 'USD' : 'GHS',
         columns: [
-          { header: 'Category', key: 'category', width: 16 },
-          { header: 'Account / Description', key: 'name', width: 35 },
-          { header: 'Amount', key: 'amount', width: 18, isCurrency: true },
+          { header: 'Category', key: 'category', pdfWidth: 100, excelWidth: 16 },
+          { header: 'Account / Description', key: 'name', pdfWidth: 260, excelWidth: 35 },
+          {
+            header: isUsd ? 'Amount (USD)' : 'Amount (GHS)',
+            key: 'amount',
+            pdfWidth: 140,
+            excelWidth: 18,
+            align: 'right',
+            isCurrency: true,
+          },
         ],
-        data,
-        summaryRows: [{ label: 'Net Operating Surplus / (Deficit):', value: netSurplusNum }],
+        numericRows,
+        summaryRows: [
+          {
+            label: 'Net Operating Surplus / (Deficit):',
+            valueNum: Number(netMinor) / 100,
+            valueFormatted: fmtCurr(netMinor, isUsd ? 'USD' : 'GHS'),
+          },
+        ],
         disclosureFootnote: isUsd ? denominationUsdSummary.mandatoryDisclosureFootnote : undefined,
-      });
-    } else if (activeReport === 'BALANCE_SHEET') {
-      const data = [
+      };
+    }
+
+    if (activeReport === 'BALANCE_SHEET') {
+      const numericRows: Record<string, string | number>[] = [
         ...balanceSheet.currentAssets.map((a) => ({
           group: 'Current Assets',
           name: `${a.accountCode} - ${a.accountName}`,
           amount: Number(a.amountPesewas) / 100,
         })),
+        ...balanceSheet.nonCurrentAssets.map((a) => ({
+          group: 'Non-Current Assets',
+          name: `${a.accountCode} - ${a.accountName}`,
+          amount: Number(a.amountPesewas) / 100,
+        })),
         ...balanceSheet.currentLiabilities.map((l) => ({
           group: 'Current Liabilities',
+          name: `${l.accountCode} - ${l.accountName}`,
+          amount: Number(l.amountPesewas) / 100,
+        })),
+        ...balanceSheet.nonCurrentLiabilities.map((l) => ({
+          group: 'Non-Current Liabilities',
           name: `${l.accountCode} - ${l.accountName}`,
           amount: Number(l.amountPesewas) / 100,
         })),
@@ -659,293 +581,361 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })),
       ];
 
-      await exportReportToExcel({
+      return {
         filename: `balance-sheet-${asOfDate}`,
         reportTitle: 'Statement of Financial Position (Balance Sheet)',
         periodText: `As of ${asOfDate}`,
         currency: 'GHS',
         columns: [
-          { header: 'Classification', key: 'group', width: 22 },
-          { header: 'Account / Fund Name', key: 'name', width: 35 },
-          { header: 'Amount (GHS)', key: 'amount', width: 18, isCurrency: true },
+          { header: 'Classification', key: 'group', pdfWidth: 130, excelWidth: 24 },
+          { header: 'Account / Fund Name', key: 'name', pdfWidth: 230, excelWidth: 35 },
+          { header: 'Amount (GHS)', key: 'amount', pdfWidth: 140, excelWidth: 18, align: 'right', isCurrency: true },
         ],
-        data,
+        numericRows,
         summaryRows: [
-          { label: 'Total Assets:', value: Number(balanceSheet.totalAssetsPesewas) / 100 },
-          { label: 'Total Liabilities & Funds:', value: Number(balanceSheet.totalLiabilitiesAndFundsPesewas) / 100 },
+          {
+            label: 'Total Assets:',
+            valueNum: Number(balanceSheet.totalAssetsPesewas) / 100,
+            valueFormatted: fmtCurr(balanceSheet.totalAssetsPesewas, 'GHS'),
+          },
+          {
+            label: 'Total Liabilities & Fund Balances:',
+            valueNum: Number(balanceSheet.totalLiabilitiesAndFundsPesewas) / 100,
+            valueFormatted: fmtCurr(balanceSheet.totalLiabilitiesAndFundsPesewas, 'GHS'),
+          },
         ],
-      });
-    } else if (activeReport === 'TRIAL_BALANCE') {
-      const data = trialBalance.accounts.map((a) => ({
-        code: a.accountCode,
-        name: a.accountName,
-        type: a.accountType,
-        debit: Number(a.debitGhs) / 100,
-        credit: Number(a.creditGhs) / 100,
-      }));
-      await exportReportToExcel({
+      };
+    }
+
+    if (activeReport === 'TRIAL_BALANCE') {
+      return {
         filename: `trial-balance-${asOfDate}`,
         reportTitle: 'Trial Balance of Accounts',
         periodText: `As of ${asOfDate}`,
         currency: 'GHS',
         columns: [
-          { header: 'Code', key: 'code', width: 12 },
-          { header: 'Account Name', key: 'name', width: 35 },
-          { header: 'Type', key: 'type', width: 18 },
-          { header: 'Debit (GHS)', key: 'debit', width: 18, isCurrency: true },
-          { header: 'Credit (GHS)', key: 'credit', width: 18, isCurrency: true },
+          { header: 'Code', key: 'code', pdfWidth: 65, excelWidth: 12 },
+          { header: 'Account Name', key: 'name', pdfWidth: 225, excelWidth: 35 },
+          { header: 'Type', key: 'type', pdfWidth: 80, excelWidth: 16 },
+          { header: 'Debit (GHS)', key: 'debit', pdfWidth: 75, excelWidth: 18, align: 'right', isCurrency: true },
+          { header: 'Credit (GHS)', key: 'credit', pdfWidth: 75, excelWidth: 18, align: 'right', isCurrency: true },
         ],
-        data,
-        summaryRows: [
-          { label: 'Total Debits:', value: Number(trialBalance.totalDebitsGhs) / 100 },
-          { label: 'Total Credits:', value: Number(trialBalance.totalCreditsGhs) / 100 },
-        ],
-      });
-    } else {
-      const data = incomeExpenditure.incomes.map((i) => ({
-        code: i.accountCode,
-        name: i.accountName,
-        amount: Number(i.amountPesewas) / 100,
-      }));
-      await exportReportToExcel({
-        filename: `${activeReport.toLowerCase()}-${periodEnd}`,
-        reportTitle: activeReport.replace(/_/g, ' '),
-        periodText: `${periodStart} to ${periodEnd}`,
-        currency: 'GHS',
-        columns: [
-          { header: 'Code', key: 'code', width: 12 },
-          { header: 'Name', key: 'name', width: 35 },
-          { header: 'Amount (GHS)', key: 'amount', width: 18, isCurrency: true },
-        ],
-        data,
-      });
-    }
-  }, [
-    activeReport,
-    currencyMode,
-    periodStart,
-    periodEnd,
-    asOfDate,
-    incomeExpenditure,
-    balanceSheet,
-    denominationUsdSummary,
-  ]);
-
-  const exportCurrentCsv = useCallback(() => {
-    logReportAudit('EXPORT_CSV', `Exported ${activeReport} statement to CSV`);
-    const isUsd = currencyMode === 'USD_SUMMARY';
-    const filename = `${activeReport.toLowerCase()}-${periodStart}-${periodEnd}.csv`;
-
-    let headers: string[] = [];
-    let rows: (string | number)[][] = [];
-
-    if (activeReport === 'INCOME_EXPENDITURE' || activeReport === 'USD_SUMMARY') {
-      headers = ['Category', 'Account Code', 'Description', isUsd ? 'Amount (USD)' : 'Amount (GHS)'];
-      rows = [
-        ...incomeExpenditure.incomes.map((i) => [
-          'Income',
-          i.accountCode,
-          i.accountName,
-          (Number(i.amountPesewas) / 100).toFixed(2),
-        ]),
-        ...incomeExpenditure.expenses.map((e) => [
-          'Expense',
-          e.accountCode,
-          e.accountName,
-          (Number(e.amountPesewas) / 100).toFixed(2),
-        ]),
-        [
-          'SUMMARY',
-          '',
-          'Net Surplus / (Deficit)',
-          (Number(incomeExpenditure.netSurplusDeficitPesewas) / 100).toFixed(2),
-        ],
-      ];
-    } else if (activeReport === 'BALANCE_SHEET') {
-      headers = ['Group', 'Code', 'Account / Fund', 'Amount (GHS)'];
-      rows = [
-        ...balanceSheet.currentAssets.map((a) => ['Current Assets', a.accountCode, a.accountName, (Number(a.amountPesewas) / 100).toFixed(2)]),
-        ...balanceSheet.currentLiabilities.map((l) => ['Liabilities', l.accountCode, l.accountName, (Number(l.amountPesewas) / 100).toFixed(2)]),
-        ...balanceSheet.fundBalances.map((f) => [`Fund (${f.fundType})`, f.fundId, f.fundName, (Number(f.balancePesewas) / 100).toFixed(2)]),
-      ];
-    } else if (activeReport === 'TRIAL_BALANCE') {
-      headers = ['Code', 'Account Name', 'Type', 'Debit (GHS)', 'Credit (GHS)'];
-      rows = [
-        ...trialBalance.accounts.map((a) => [
-          a.accountCode,
-          a.accountName,
-          a.accountType,
-          (Number(a.debitGhs) / 100).toFixed(2),
-          (Number(a.creditGhs) / 100).toFixed(2),
-        ]),
-        [
-          'TOTAL',
-          'Total Debits & Credits',
-          'Balanced',
-          (Number(trialBalance.totalDebitsGhs) / 100).toFixed(2),
-          (Number(trialBalance.totalCreditsGhs) / 100).toFixed(2),
-        ],
-      ];
-    } else {
-      headers = ['Code', 'Name', 'Amount'];
-      rows = incomeExpenditure.incomes.map((i) => [i.accountCode, i.accountName, (Number(i.amountPesewas) / 100).toFixed(2)]);
-    }
-
-    const csvContent = generateCsv(headers, rows);
-    downloadCsv(filename, csvContent);
-  }, [activeReport, currencyMode, periodStart, periodEnd, incomeExpenditure, balanceSheet, trialBalance]);
-
-  const exportCurrentWord = useCallback(() => {
-    logReportAudit('EXPORT_WORD', `Exported ${activeReport} statement to Microsoft Word`);
-    const isUsd = currencyMode === 'USD_SUMMARY';
-    const isDemo = typeof window !== 'undefined' && localStorage.getItem('church_demo_mode') === 'true';
-
-    if (activeReport === 'INCOME_EXPENDITURE' || activeReport === 'USD_SUMMARY') {
-      const data = isUsd
-        ? [
-            ...denominationUsdSummary.statementOfActivities.mainIncomeLines.map((l) => ({
-              category: 'Income',
-              name: l.name,
-              amount: Number(l.amountUsdCents) / 100,
-            })),
-            ...denominationUsdSummary.statementOfActivities.mainExpenseLines.map((l) => ({
-              category: 'Expenditure',
-              name: l.name,
-              amount: Number(l.amountUsdCents) / 100,
-            })),
-            {
-              isTotal: true,
-              category: 'TOTAL',
-              name: 'Net Operating Surplus / (Deficit)',
-              amount: Number(denominationUsdSummary.statementOfActivities.netSurplusDeficitUsdCents) / 100,
-            },
-          ]
-        : [
-            ...incomeExpenditure.incomes.map((i) => ({
-              category: 'Income',
-              name: `${i.accountCode} - ${i.accountName}`,
-              amount: Number(i.amountPesewas) / 100,
-            })),
-            ...incomeExpenditure.expenses.map((e) => ({
-              category: 'Expenditure',
-              name: `${e.accountCode} - ${e.accountName}`,
-              amount: Number(e.amountPesewas) / 100,
-            })),
-            {
-              isTotal: true,
-              category: 'TOTAL',
-              name: 'Net Operating Surplus / (Deficit)',
-              amount: Number(incomeExpenditure.netSurplusDeficitPesewas) / 100,
-            },
-          ];
-
-      exportReportToWord({
-        title: isUsd ? 'Statement of Activities (USD Summary Translation)' : 'Statement of Income and Expenditure',
-        periodText: `${periodStart} to ${periodEnd}`,
-        currency: isUsd ? 'USD' : 'GHS',
-        columns: [
-          { header: 'Category', key: 'category' },
-          { header: 'Account / Description', key: 'name' },
-          { header: 'Amount', key: 'amount', isCurrency: true },
-        ],
-        data,
-        isDemo,
-      });
-    } else if (activeReport === 'BALANCE_SHEET') {
-      const data = [
-        ...balanceSheet.currentAssets.map((a) => ({
-          group: 'Current Assets',
-          name: `${a.accountCode} - ${a.accountName}`,
-          amount: Number(a.amountPesewas) / 100,
-        })),
-        ...balanceSheet.currentLiabilities.map((l) => ({
-          group: 'Current Liabilities',
-          name: `${l.accountCode} - ${l.accountName}`,
-          amount: Number(l.amountPesewas) / 100,
-        })),
-        ...balanceSheet.fundBalances.map((f) => ({
-          group: `Fund Balances (${f.fundType})`,
-          name: f.fundName,
-          amount: Number(f.balancePesewas) / 100,
-        })),
-        {
-          isTotal: true,
-          group: 'TOTAL ASSETS',
-          name: 'Total Current Assets',
-          amount: Number(balanceSheet.totalAssetsPesewas) / 100,
-        },
-        {
-          isTotal: true,
-          group: 'TOTAL LIABILITIES & FUNDS',
-          name: 'Total Liabilities & Funds',
-          amount: Number(balanceSheet.totalLiabilitiesAndFundsPesewas) / 100,
-        },
-      ];
-
-      exportReportToWord({
-        title: 'Statement of Financial Position (Balance Sheet)',
-        periodText: `As of ${asOfDate}`,
-        currency: 'GHS',
-        columns: [
-          { header: 'Classification', key: 'group' },
-          { header: 'Account / Fund Name', key: 'name' },
-          { header: 'Amount (GHS)', key: 'amount', isCurrency: true },
-        ],
-        data,
-        isDemo,
-      });
-    } else if (activeReport === 'TRIAL_BALANCE') {
-      const data = [
-        ...trialBalance.accounts.map((a) => ({
+        numericRows: trialBalance.accounts.map((a) => ({
           code: a.accountCode,
           name: a.accountName,
           type: a.accountType,
           debit: Number(a.debitGhs) / 100,
           credit: Number(a.creditGhs) / 100,
         })),
-        {
-          isTotal: true,
-          code: 'TOTAL',
-          name: 'Total Debits & Credits',
-          type: 'Balanced',
-          debit: Number(trialBalance.totalDebitsGhs) / 100,
-          credit: Number(trialBalance.totalCreditsGhs) / 100,
-        },
-      ];
+        summaryRows: [
+          {
+            label: 'Total Debits:',
+            valueNum: Number(trialBalance.totalDebitsGhs) / 100,
+            valueFormatted: fmtCurr(trialBalance.totalDebitsGhs, 'GHS'),
+          },
+          {
+            label: 'Total Credits:',
+            valueNum: Number(trialBalance.totalCreditsGhs) / 100,
+            valueFormatted: fmtCurr(trialBalance.totalCreditsGhs, 'GHS'),
+          },
+        ],
+      };
+    }
 
-      exportReportToWord({
-        title: 'Trial Balance of Accounts',
+    if (activeReport === 'FUND_BALANCE') {
+      return {
+        filename: `fund-balance-${asOfDate}`,
+        reportTitle: 'Fund Balance Report (Restricted vs Unrestricted)',
         periodText: `As of ${asOfDate}`,
         currency: 'GHS',
         columns: [
-          { header: 'Code', key: 'code' },
-          { header: 'Account Name', key: 'name' },
-          { header: 'Type', key: 'type' },
-          { header: 'Debit (GHS)', key: 'debit', isCurrency: true },
-          { header: 'Credit (GHS)', key: 'credit', isCurrency: true },
+          { header: 'Code', key: 'code', pdfWidth: 55, excelWidth: 10 },
+          { header: 'Fund Name', key: 'name', pdfWidth: 145, excelWidth: 26 },
+          { header: 'Type', key: 'type', pdfWidth: 75, excelWidth: 14 },
+          { header: 'Receipts', key: 'receipts', pdfWidth: 75, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Disbursed', key: 'disbursed', pdfWidth: 75, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Closing Bal', key: 'closing', pdfWidth: 85, excelWidth: 18, align: 'right', isCurrency: true },
         ],
-        data,
-        isDemo,
-      });
-    } else {
-      const data = incomeExpenditure.incomes.map((i) => ({
-        code: i.accountCode,
-        name: i.accountName,
-        amount: Number(i.amountPesewas) / 100,
-      }));
-      exportReportToWord({
-        title: activeReport.replace(/_/g, ' '),
+        numericRows: fundBalance.funds.map((f) => ({
+          code: f.fundCode,
+          name: f.fundName,
+          type: f.fundType,
+          receipts: Number(f.receiptsPesewas) / 100,
+          disbursed: Number(f.disbursementsPesewas) / 100,
+          closing: Number(f.closingBalancePesewas) / 100,
+        })),
+        summaryRows: [
+          {
+            label: 'Total Unrestricted Funds:',
+            valueNum: Number(fundBalance.totalUnrestrictedPesewas) / 100,
+            valueFormatted: fmtCurr(fundBalance.totalUnrestrictedPesewas, 'GHS'),
+          },
+          {
+            label: 'Total Restricted Funds:',
+            valueNum: Number(fundBalance.totalRestrictedPesewas) / 100,
+            valueFormatted: fmtCurr(fundBalance.totalRestrictedPesewas, 'GHS'),
+          },
+          {
+            label: 'Grand Total Fund Balances:',
+            valueNum: Number(fundBalance.grandTotalPesewas) / 100,
+            valueFormatted: fmtCurr(fundBalance.grandTotalPesewas, 'GHS'),
+          },
+        ],
+      };
+    }
+
+    if (activeReport === 'CASH_FLOW') {
+      return {
+        filename: `cash-flow-${periodStart}-${periodEnd}`,
+        reportTitle: 'Statement of Cash Flows (Direct Method)',
         periodText: `${periodStart} to ${periodEnd}`,
         currency: 'GHS',
         columns: [
-          { header: 'Code', key: 'code' },
-          { header: 'Description', key: 'name' },
-          { header: 'Amount (GHS)', key: 'amount', isCurrency: true },
+          { header: 'Activity', key: 'activity', pdfWidth: 120, excelWidth: 20 },
+          { header: 'Description', key: 'name', pdfWidth: 240, excelWidth: 36 },
+          { header: 'Amount (GHS)', key: 'amount', pdfWidth: 140, excelWidth: 18, align: 'right', isCurrency: true },
         ],
-        data,
-        isDemo,
-      });
+        numericRows: [
+          ...cashFlow.operatingInflows.map((l) => ({
+            activity: 'Operating Inflow',
+            name: `${l.accountCode} - ${l.accountName}`,
+            amount: Number(l.amountPesewas) / 100,
+          })),
+          ...cashFlow.operatingOutflows.map((l) => ({
+            activity: 'Operating Outflow',
+            name: `${l.accountCode} - ${l.accountName}`,
+            amount: -(Number(l.amountPesewas) / 100),
+          })),
+          ...cashFlow.investingOutflows.map((l) => ({
+            activity: 'Investing Outflow',
+            name: `${l.accountCode} - ${l.accountName}`,
+            amount: -(Number(l.amountPesewas) / 100),
+          })),
+          ...cashFlow.financingInflows.map((l) => ({
+            activity: 'Financing Inflow',
+            name: `${l.accountCode} - ${l.accountName}`,
+            amount: Number(l.amountPesewas) / 100,
+          })),
+        ],
+        summaryRows: [
+          {
+            label: 'Opening Cash & Bank:',
+            valueNum: Number(cashFlow.openingCashAndBankPesewas) / 100,
+            valueFormatted: fmtCurr(cashFlow.openingCashAndBankPesewas, 'GHS'),
+          },
+          {
+            label: 'Net Change in Cash:',
+            valueNum: Number(cashFlow.netChangeInCashPesewas) / 100,
+            valueFormatted: fmtCurr(cashFlow.netChangeInCashPesewas, 'GHS'),
+          },
+          {
+            label: 'Closing Cash & Bank:',
+            valueNum: Number(cashFlow.closingCashAndBankPesewas) / 100,
+            valueFormatted: fmtCurr(cashFlow.closingCashAndBankPesewas, 'GHS'),
+          },
+        ],
+      };
     }
+
+    if (activeReport === 'BUDGET_VS_ACTUAL') {
+      return {
+        filename: `budget-vs-actual-${periodStart}-${periodEnd}`,
+        reportTitle: 'Budget vs Actual Variance Report',
+        periodText: `${periodStart} to ${periodEnd}`,
+        currency: 'GHS',
+        columns: [
+          { header: 'Code', key: 'code', pdfWidth: 55, excelWidth: 10 },
+          { header: 'Account', key: 'name', pdfWidth: 175, excelWidth: 28 },
+          { header: 'Type', key: 'category', pdfWidth: 65, excelWidth: 12 },
+          { header: 'Budget', key: 'budget', pdfWidth: 70, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Actual', key: 'actual', pdfWidth: 70, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Variance', key: 'variance', pdfWidth: 75, excelWidth: 16, align: 'right', isCurrency: true },
+        ],
+        numericRows: budgetVsActual.items.map((item) => ({
+          code: item.accountCode,
+          name: item.accountName,
+          category: item.category,
+          budget: Number(item.budgetPesewas) / 100,
+          actual: Number(item.actualPesewas) / 100,
+          variance: Number(item.variancePesewas) / 100,
+        })),
+        summaryRows: [
+          {
+            label: 'Net Actual Surplus / (Deficit):',
+            valueNum: Number(budgetVsActual.netActualSurplusPesewas) / 100,
+            valueFormatted: fmtCurr(budgetVsActual.netActualSurplusPesewas, 'GHS'),
+          },
+        ],
+      };
+    }
+
+    if (activeReport === 'GIVING_SUMMARY') {
+      return {
+        filename: `giving-summary-${periodStart}-${periodEnd}`,
+        reportTitle: 'Giving Summary by Category & Fund',
+        periodText: `${periodStart} to ${periodEnd}`,
+        currency: 'GHS',
+        columns: [
+          { header: 'Dimension', key: 'dimension', pdfWidth: 110, excelWidth: 18 },
+          { header: 'Category / Fund', key: 'name', pdfWidth: 210, excelWidth: 32 },
+          { header: 'Share %', key: 'percentage', pdfWidth: 70, excelWidth: 12, align: 'right' },
+          { header: 'Amount (GHS)', key: 'amount', pdfWidth: 110, excelWidth: 18, align: 'right', isCurrency: true },
+        ],
+        numericRows: [
+          ...givingSummary.byCategory.map((c) => ({
+            dimension: 'Category',
+            name: c.category,
+            percentage: `${c.percentage.toFixed(1)}%`,
+            amount: Number(c.totalPesewas) / 100,
+          })),
+          ...givingSummary.byFund.map((f) => ({
+            dimension: 'Fund',
+            name: f.fundName,
+            percentage: `${f.percentage.toFixed(1)}%`,
+            amount: Number(f.totalPesewas) / 100,
+          })),
+        ],
+        summaryRows: [
+          {
+            label: 'Total Giving Received:',
+            valueNum: Number(givingSummary.totalGivingPesewas) / 100,
+            valueFormatted: fmtCurr(givingSummary.totalGivingPesewas, 'GHS'),
+          },
+        ],
+      };
+    }
+
+    if (activeReport === 'PLEDGE_STATUS') {
+      return {
+        filename: `pledge-status-${asOfDate}`,
+        reportTitle: 'Member Pledge Status & Fulfillment Report',
+        periodText: `As of ${asOfDate}`,
+        currency: 'GHS',
+        columns: [
+          { header: 'Donor', key: 'donor', pdfWidth: 120, excelWidth: 24 },
+          { header: 'Campaign', key: 'campaign', pdfWidth: 125, excelWidth: 24 },
+          { header: 'Status', key: 'status', pdfWidth: 65, excelWidth: 12 },
+          { header: 'Pledged', key: 'pledged', pdfWidth: 65, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Fulfilled', key: 'fulfilled', pdfWidth: 65, excelWidth: 16, align: 'right', isCurrency: true },
+          { header: 'Outstanding', key: 'outstanding', pdfWidth: 70, excelWidth: 16, align: 'right', isCurrency: true },
+        ],
+        numericRows: pledgeStatus.pledges.map((p) => ({
+          donor: p.donorName,
+          campaign: p.campaignName,
+          status: p.status,
+          pledged: Number(p.pledgedPesewas) / 100,
+          fulfilled: Number(p.fulfilledPesewas) / 100,
+          outstanding: Number(p.outstandingPesewas) / 100,
+        })),
+        summaryRows: [
+          {
+            label: 'Total Pledged:',
+            valueNum: Number(pledgeStatus.totalPledgedPesewas) / 100,
+            valueFormatted: fmtCurr(pledgeStatus.totalPledgedPesewas, 'GHS'),
+          },
+          {
+            label: 'Total Fulfilled:',
+            valueNum: Number(pledgeStatus.totalFulfilledPesewas) / 100,
+            valueFormatted: fmtCurr(pledgeStatus.totalFulfilledPesewas, 'GHS'),
+          },
+          {
+            label: 'Total Outstanding:',
+            valueNum: Number(pledgeStatus.totalOutstandingPesewas) / 100,
+            valueFormatted: fmtCurr(pledgeStatus.totalOutstandingPesewas, 'GHS'),
+          },
+        ],
+      };
+    }
+
+    if (activeReport === 'BANK_RECONCILIATION') {
+      return {
+        filename: `bank-reconciliation-${asOfDate}`,
+        reportTitle: `Bank Reconciliation — ${bankReconciliation.bankAccountName}`,
+        periodText: `As of ${asOfDate}`,
+        currency: 'GHS',
+        columns: [
+          { header: 'Section', key: 'section', pdfWidth: 125, excelWidth: 22 },
+          { header: 'Reference / Details', key: 'details', pdfWidth: 235, excelWidth: 36 },
+          { header: 'Amount (GHS)', key: 'amount', pdfWidth: 140, excelWidth: 18, align: 'right', isCurrency: true },
+        ],
+        numericRows: [
+          {
+            section: 'Ledger Book Balance',
+            details: bankReconciliation.bankAccountName,
+            amount: Number(bankReconciliation.bookBalancePesewas) / 100,
+          },
+          ...bankReconciliation.outstandingCheques.map((c) => ({
+            section: 'Less: Unpresented Cheque',
+            details: `${c.reference} — ${c.payee}`,
+            amount: -(Number(c.amountPesewas) / 100),
+          })),
+          ...bankReconciliation.depositsInTransit.map((d) => ({
+            section: 'Add: Deposit in Transit',
+            details: `${d.reference} — ${d.source}`,
+            amount: Number(d.amountPesewas) / 100,
+          })),
+        ],
+        summaryRows: [
+          {
+            label: 'Adjusted Book Balance:',
+            valueNum: Number(bankReconciliation.adjustedBookBalancePesewas) / 100,
+            valueFormatted: fmtCurr(bankReconciliation.adjustedBookBalancePesewas, 'GHS'),
+          },
+          {
+            label: 'Bank Statement Balance:',
+            valueNum: Number(bankReconciliation.bankStatementBalancePesewas) / 100,
+            valueFormatted: fmtCurr(bankReconciliation.bankStatementBalancePesewas, 'GHS'),
+          },
+          {
+            label: 'Unreconciled Difference:',
+            valueNum: Number(bankReconciliation.discrepancyPesewas) / 100,
+            valueFormatted: fmtCurr(bankReconciliation.discrepancyPesewas, 'GHS'),
+          },
+        ],
+      };
+    }
+
+    if (activeReport === 'AUDIT_LOG') {
+      return {
+        filename: `audit-log-${periodStart}-${periodEnd}`,
+        reportTitle: 'Append-Only Audit Trail Report',
+        periodText: `${periodStart} to ${periodEnd}`,
+        currency: 'GHS',
+        columns: [
+          { header: 'Timestamp', key: 'timestamp', pdfWidth: 115, excelWidth: 22 },
+          { header: 'User', key: 'userName', pdfWidth: 95, excelWidth: 20 },
+          { header: 'Action', key: 'action', pdfWidth: 85, excelWidth: 18 },
+          { header: 'Entity', key: 'entityType', pdfWidth: 85, excelWidth: 18 },
+          { header: 'Details', key: 'details', pdfWidth: 130, excelWidth: 36 },
+        ],
+        numericRows: auditLogReport.entries.map((entry) => ({
+          timestamp: entry.timestamp,
+          userName: `${entry.userName} (${entry.userRole})`,
+          action: entry.action,
+          entityType: entry.entityType,
+          details: entry.details,
+        })),
+        summaryRows: [],
+      };
+    }
+
+    return {
+      filename: `${activeReport.toLowerCase()}-${periodEnd}`,
+      reportTitle: activeReport.replace(/_/g, ' '),
+      periodText: `${periodStart} to ${periodEnd}`,
+      currency: 'GHS',
+      columns: [
+        { header: 'Code', key: 'code', pdfWidth: 80, excelWidth: 12 },
+        { header: 'Description', key: 'name', pdfWidth: 280, excelWidth: 35 },
+        { header: 'Amount (GHS)', key: 'amount', pdfWidth: 140, excelWidth: 18, align: 'right', isCurrency: true },
+      ],
+      numericRows: incomeExpenditure.incomes.map((i) => ({
+        code: i.accountCode,
+        name: i.accountName,
+        amount: Number(i.amountPesewas) / 100,
+      })),
+      summaryRows: [],
+    };
   }, [
     activeReport,
     currencyMode,
@@ -955,8 +945,138 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     incomeExpenditure,
     balanceSheet,
     trialBalance,
+    fundBalance,
+    cashFlow,
+    budgetVsActual,
+    givingSummary,
+    pledgeStatus,
+    bankReconciliation,
+    auditLogReport,
     denominationUsdSummary,
   ]);
+
+  // Offline Export Handlers
+  const exportCurrentPdf = useCallback(async () => {
+    logReportAudit('EXPORT_PDF', `Exported ${activeReport} statement to PDF`);
+    const spec = buildCurrentReportExport();
+    const fmtPdfVal = (val: string | number, curr: 'GHS' | 'USD') => {
+      if (typeof val !== 'number') return String(val ?? '');
+      return curr === 'USD' ? `$${val.toFixed(2)}` : `GHS ${val.toFixed(2)}`;
+    };
+    const pdfData = spec.numericRows.map((row) => {
+      const out: Record<string, string | number> = {};
+      for (const col of spec.columns) {
+        const raw = row[col.key];
+        out[col.key] = col.isCurrency && typeof raw === 'number' ? fmtPdfVal(raw, spec.currency) : (raw ?? '');
+      }
+      return out;
+    });
+
+    await exportReportToPdf({
+      filename: spec.filename,
+      reportTitle: spec.reportTitle,
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
+      taxRegNumber: tenantTaxRegNumber,
+      periodText: spec.periodText,
+      currency: spec.currency,
+      columns: spec.columns.map((c) => ({
+        header: c.header,
+        key: c.key,
+        width: c.pdfWidth,
+        align: c.align,
+      })),
+      data: pdfData,
+      summaryRows: spec.summaryRows.map((s) => ({ label: s.label, value: s.valueFormatted })),
+      disclosureFootnote: spec.disclosureFootnote,
+    });
+  }, [activeReport, buildCurrentReportExport, logReportAudit, tenantChurchName, tenantBranchName, tenantTaxRegNumber]);
+
+  const exportCurrentExcel = useCallback(async () => {
+    logReportAudit('EXPORT_EXCEL', `Exported ${activeReport} statement to Excel`);
+    const spec = buildCurrentReportExport();
+    await exportReportToExcel({
+      filename: spec.filename,
+      reportTitle: spec.reportTitle,
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
+      periodText: spec.periodText,
+      currency: spec.currency,
+      columns: spec.columns.map((c) => ({
+        header: c.header,
+        key: c.key,
+        width: c.excelWidth,
+        isCurrency: c.isCurrency,
+      })),
+      data: spec.numericRows,
+      summaryRows: spec.summaryRows.map((s) => ({ label: s.label, value: s.valueNum })),
+      disclosureFootnote: spec.disclosureFootnote,
+    });
+  }, [activeReport, buildCurrentReportExport, logReportAudit, tenantChurchName, tenantBranchName]);
+
+  const exportCurrentCsv = useCallback(() => {
+    logReportAudit('EXPORT_CSV', `Exported ${activeReport} statement to CSV`);
+    const spec = buildCurrentReportExport();
+    const headers = spec.columns.map((c) => c.header);
+    const rows: (string | number)[][] = spec.numericRows.map((row) =>
+      spec.columns.map((col) => {
+        const val = row[col.key];
+        if (col.isCurrency && typeof val === 'number') {
+          return val.toFixed(2);
+        }
+        return val ?? '';
+      })
+    );
+
+    for (const s of spec.summaryRows) {
+      const summaryLine: (string | number)[] = spec.columns.map((_, idx) => {
+        if (idx === 0) return 'SUMMARY';
+        if (idx === spec.columns.length - 1) return s.valueNum.toFixed(2);
+        if (idx === spec.columns.length - 2) return s.label;
+        return '';
+      });
+      rows.push(summaryLine);
+    }
+
+    const csvContent = generateCsv(headers, rows);
+    downloadCsv(`${spec.filename}.csv`, csvContent);
+  }, [activeReport, buildCurrentReportExport, logReportAudit]);
+
+  const exportCurrentWord = useCallback(() => {
+    logReportAudit('EXPORT_WORD', `Exported ${activeReport} statement to Microsoft Word`);
+    const isDemo = typeof window !== 'undefined' && localStorage.getItem('church_demo_mode') === 'true';
+    const spec = buildCurrentReportExport();
+
+    const summaryEntries = spec.summaryRows.map((s) => {
+      const row: Record<string, any> = { isTotal: true };
+      spec.columns.forEach((col, idx) => {
+        if (idx === 0) row[col.key] = 'TOTAL';
+        else if (idx === spec.columns.length - 1) row[col.key] = s.valueNum;
+        else if (idx === 1) row[col.key] = s.label;
+        else row[col.key] = '';
+      });
+      return row;
+    });
+
+    exportReportToWord({
+      filename: spec.filename,
+      title: spec.reportTitle,
+      churchName: tenantChurchName,
+      branchName: tenantBranchName,
+      taxRegNumber: tenantTaxRegNumber,
+      periodText: spec.periodText,
+      currency: spec.currency,
+      columns: spec.columns.map((c) => ({
+        header: c.header,
+        key: c.key,
+        align: c.align,
+        isCurrency: c.isCurrency,
+      })),
+      data: [...spec.numericRows, ...summaryEntries],
+      notes: spec.disclosureFootnote,
+      isDemo,
+    });
+  }, [activeReport, buildCurrentReportExport, logReportAudit, tenantChurchName, tenantBranchName, tenantTaxRegNumber]);
 
   const value = useMemo(
     () => ({

@@ -67,6 +67,11 @@ export type Permission =
   | 'cashbook:signoff_reconciliation'
   | 'cashbook:cash_count'
 
+  // Offerings (General Offering & Seed Faith)
+  | 'offerings:view_summary'
+  | 'offerings:record'
+  | 'offerings:reverse'
+
   // Tithes
   | 'tithes:view_summary'
   | 'tithes:view_individual'
@@ -114,6 +119,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'members:issue_giving_statement',
 
     'expenses:submit_requisition',
+    'expenses:approve_requisition',
     'expenses:prepare_voucher',
     'expenses:disburse_payment',
     'expenses:manage_vendors',
@@ -134,6 +140,10 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'cashbook:signoff_reconciliation',
     'cashbook:cash_count',
 
+    'offerings:view_summary',
+    'offerings:record',
+    'offerings:reverse',
+
     'tithes:view_summary',
     'tithes:view_individual',
     'tithes:record_batch',
@@ -151,17 +161,17 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'reports:export',
 
     'audit:view_log',
+    'admin:manage_users',
+    'admin:manage_roles',
+    'admin:manage_devices',
   ],
 
   'Finance Secretary': [
     'ledger:post_entry',
-    'income:enter_giving',
     'income:issue_receipt',
 
     'members:view_directory',
     'members:manage_directory',
-    'members:view_individual_giving',
-    'members:issue_giving_statement',
 
     'expenses:submit_requisition',
     'expenses:prepare_voucher',
@@ -180,10 +190,6 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'cashbook:reconcile',
     'cashbook:cash_count',
 
-    'tithes:view_summary',
-    'tithes:view_individual',
-    'tithes:record_batch',
-
     'assets:view_register',
     'assets:manage',
     'assets:verify',
@@ -196,6 +202,9 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   Counter: [
     'income:create_counting_sheet',
     'income:sign_counting_sheet',
+    'offerings:view_summary',
+    'tithes:view_summary',
+    'tithes:record_batch',
   ],
 
   'Pastor / Elder': [
@@ -210,13 +219,17 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'payroll:approve',
 
     'cashbook:view',
+    'offerings:view_summary',
     'tithes:view_summary',
+    'tithes:view_individual',
     'assets:view_register',
     'assets:approve_disposal',
 
     'reports:view_financial',
     'reports:view_usd_summary',
     'reports:export',
+
+    'audit:view_log',
   ],
 
   Auditor: [
@@ -230,6 +243,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'payroll:view',
 
     'cashbook:view',
+    'offerings:view_summary',
     'tithes:view_summary',
     'tithes:view_individual', // logged
     'assets:view_register',
@@ -274,13 +288,12 @@ export function getPermissionsForRole(role: Role): readonly Permission[] {
 
 /**
  * Privacy Rule: Individual member giving records are visible ONLY to
- * Treasurer, Finance Secretary, Pastor / Elder, and Auditor.
- * Everyone else (Counters, Department Heads, Admins) must see totals only.
+ * Treasurer, Pastor / Elder, and Auditor.
+ * Everyone else (Counters, Administrator / Finance Secretary, Department Heads, Admins) must see totals only or none.
  */
 export function canViewIndividualGiving(role: Role): boolean {
   return (
     role === 'Treasurer' ||
-    role === 'Finance Secretary' ||
     role === 'Pastor / Elder' ||
     role === 'Auditor'
   );
@@ -330,7 +343,7 @@ export function canViewIndividualTithes(
   role: Role,
   pastorGrantEnabled: boolean = true
 ): boolean {
-  if (role === 'Treasurer' || role === 'Finance Secretary' || role === 'Auditor') {
+  if (role === 'Treasurer' || role === 'Auditor') {
     return true;
   }
   if (role === 'Pastor / Elder') {
@@ -409,7 +422,7 @@ export function getModuleAccessForRole(
     case 'Finance Secretary':
       return {
         cashbook: 'ENTER_AND_PREPARE',
-        tithes: 'BATCH_AND_INDIVIDUAL',
+        tithes: 'NONE',
         fixedAssets: 'MANAGE_AND_PREPARE',
       };
     case 'Pastor / Elder':

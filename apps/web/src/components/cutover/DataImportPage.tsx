@@ -23,11 +23,16 @@ import {
 } from '@church/domain';
 import { useLedger } from '../../context/LedgerContext.js';
 import { useAuth } from '../../context/AuthContext.js';
+import { useTenant } from '../../context/TenantContext.js';
 import { useGiving } from '../../context/GivingContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { ToastContext } from '../../context/ToastContext.js';
 import { formatDate, formatMoneyAmount } from '../../config/churchSettings.js';
 import { useModalEscape } from '../../utils/useModalEscape.js';
+import {
+  downloadExcelTemplate,
+  parseExcelWorkbookToCsv,
+} from '../../utils/imports/excelMembers.js';
 
 type WizardStep = 1 | 2 | 3 | 4 | 5;
 
@@ -44,6 +49,7 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     goLiveState,
   } = useLedger();
   const { currentUser } = useAuth();
+  const { activeChurch, churchOfficers } = useTenant();
   const { members } = useGiving();
   const { goBack, navigate, navigateToTab } = useRouter();
   const toastCtx = useContext(ToastContext);
@@ -57,7 +63,8 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     [selectedTemplateType]
   );
 
-  const [fileName, setFileName] = useState<string>('calvary_crystal_members_2026.csv');
+  const churchSlugPrefix = (activeChurch.slug || 'church').replace(/-/g, '_');
+  const [fileName, setFileName] = useState<string>(`${churchSlugPrefix}_members_2026.xlsx`);
   const [csvContent, setCsvContent] = useState<string>(() => getImportTemplate('MEMBERS').sampleCsv);
 
   // Saved column mappings per template in localStorage (Spec B3: "saved for the next time")
@@ -67,8 +74,14 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     return { ...buildDefaultColumnMapping(tpl, parsed.headers) };
   });
 
+  const defaultPastorApprover = useMemo(() => {
+    const officers = churchOfficers[activeChurch.id] || [];
+    const pastor = officers.find((o) => o.role === 'Pastor / Elder');
+    return pastor ? `${pastor.fullName} (Pastor / Elder)` : `${activeChurch.shortName} Senior Pastor / Elder`;
+  }, [churchOfficers, activeChurch.id, activeChurch.shortName]);
+
   // Post-go-live override inputs (Spec B1: after go-live, imports require Treasurer + reason + Pastor/Elder approval)
-  const [postGoLiveApprover, setPostGoLiveApprover] = useState('Rev. Emmanuel Addo (Senior Pastor / Elder)');
+  const [postGoLiveApprover, setPostGoLiveApprover] = useState(defaultPastorApprover);
   const [postGoLiveReason, setPostGoLiveReason] = useState('');
 
   // Batch Reversal Modal
@@ -132,12 +145,15 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     ]
   );
 
+  const isMembersExcel = selectedTemplateType === 'MEMBERS';
+
   const handleSelectTemplate = (type: ImportTemplateType) => {
     setSelectedTemplateType(type);
     const tpl = getImportTemplate(type);
     const sample = tpl.sampleCsv;
     setCsvContent(sample);
-    setFileName(`calvary_crystal_${type.toLowerCase()}_2026.csv`);
+    const ext = type === 'MEMBERS' ? 'xlsx' : 'csv';
+    setFileName(`${churchSlugPrefix}_${type.toLowerCase()}_2026.${ext}`);
 
     const parsed = parseGenericCsv(sample);
     try {
@@ -151,12 +167,24 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     setColumnMapping({ ...buildDefaultColumnMapping(tpl, parsed.headers) });
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    if (isMembersExcel) {
+      const parsed = parseGenericCsv(activeTemplate.sampleCsv);
+      await downloadExcelTemplate({
+        filename: `template_members_${churchSlugPrefix}.xlsx`,
+        sheetName: 'Members',
+        headers: [...parsed.headers],
+        sampleRows: parsed.rows.map((row) => parsed.headers.map((h) => row[h] ?? '')),
+      });
+      showToast('Members Excel (.xlsx) template downloaded', 'success');
+      return;
+    }
+
     const blob = new Blob([activeTemplate.sampleCsv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `template_${selectedTemplateType.toLowerCase()}_calvary_crystal.csv`;
+    link.download = `template_${selectedTemplateType.toLowerCase()}_${churchSlugPrefix}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -164,21 +192,30 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
     showToast(`${activeTemplate.label} CSV template downloaded`, 'success');
   };
 
-  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const text = String(ev.target?.result ?? '');
+    const isExcelFile = /\.xlsx?$/i.test(file.name);
+    if (isMembersExcel && !isExcelFile) {
+      showToast('Please upload an Excel file (.xlsx or .xls) for Members import.', 'warning');
+      e.target.value = '';
+      return;
+    }
+    try {
+      const text = isExcelFile
+        ? await parseExcelWorkbookToCsv(await file.arrayBuffer())
+        : await file.text();
       setFileName(file.name);
       setCsvContent(text);
       const parsed = parseGenericCsv(text);
       setColumnMapping({ ...buildDefaultColumnMapping(activeTemplate, parsed.headers) });
       setStep(2);
       showToast(`Uploaded ${file.name} (${parsed.rows.length} rows)`, 'success');
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to parse uploaded file.', 'warning');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleSaveMappingAndContinue = () => {
@@ -294,11 +331,13 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
             Select import template
           </span>
           <button
-            onClick={handleDownloadTemplate}
+            onClick={() => void handleDownloadTemplate()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-border)]"
           >
             <Download className="w-4 h-4" />
-            <span>Download {activeTemplate.label} CSV template</span>
+            <span>
+              Download {activeTemplate.label} {isMembersExcel ? 'Excel (.xlsx)' : 'CSV'} template
+            </span>
           </button>
         </div>
 
@@ -347,7 +386,7 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             {(
               [
-                { num: 1, title: '1. Upload CSV' },
+                { num: 1, title: isMembersExcel ? '1. Upload Excel' : '1. Upload CSV' },
                 { num: 2, title: '2. Map columns' },
                 { num: 3, title: '3. Validation report' },
                 { num: 4, title: '4. Dry run & Trial Balance' },
@@ -377,13 +416,13 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
           </span>
         </div>
 
-        {/* STEP 1: UPLOAD CSV */}
+        {/* STEP 1: UPLOAD */}
         {step === 1 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                  Step 1 — Upload or inspect {activeTemplate.label} CSV data
+                  Step 1 — Upload or inspect {activeTemplate.label} {isMembersExcel ? 'Excel (.xlsx)' : 'CSV'} data
                 </h3>
                 <p className="text-[13px] text-[var(--text-muted)]">
                   Uploading the exact same file twice is automatically refused by its SHA-256 fingerprint.
@@ -391,11 +430,19 @@ export const DataImportPage: React.FC<{ initialBatchId?: string }> = ({ initialB
               </div>
               <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-white text-[13px] font-semibold hover:opacity-90 cursor-pointer">
                 <Upload className="w-4 h-4" />
-                <span>Choose CSV file from computer</span>
+                <span>
+                  {isMembersExcel
+                    ? 'Choose Excel file (.xlsx) from computer'
+                    : 'Choose CSV file from computer'}
+                </span>
                 <input
                   type="file"
-                  accept=".csv,text/csv"
-                  onChange={handleUploadFile}
+                  accept={
+                    isMembersExcel
+                      ? '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'
+                      : '.csv,text/csv'
+                  }
+                  onChange={(e) => void handleUploadFile(e)}
                   className="hidden"
                 />
               </label>

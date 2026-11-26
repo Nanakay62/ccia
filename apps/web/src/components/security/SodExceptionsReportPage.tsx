@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { useApprovals } from '../../context/ApprovalContext.js';
 import { useRouter } from '../../context/RouterContext.js';
-import { formatDate } from '../../config/churchSettings.js';
+import { defaultChurchSettings, formatDate } from '../../config/churchSettings.js';
+import { exportReportToExcel, generateCsv, downloadCsv } from '../../utils/exports/index.js';
 import type { SodExceptionRecord } from '@church/domain';
 
 export const SodExceptionsReportPage: React.FC = () => {
@@ -45,44 +46,53 @@ export const SodExceptionsReportPage: React.FC = () => {
     [sodExceptions]
   );
 
-  const handleExportCsv = () => {
-    const headers = [
-      'Date',
-      'Rule Type',
-      'Document / Entity',
-      'Actor',
-      'Role',
-      'Outcome',
-      'Treasurer Override By',
-      'Override Justification',
-      'Details',
+  const handleExport = async (format: 'excel' | 'csv') => {
+    const today = new Date().toISOString().slice(0, 10);
+    const columns = [
+      { header: 'Date', key: 'date', width: 14 },
+      { header: 'Rule Type', key: 'ruleType', width: 24 },
+      { header: 'Document / Entity', key: 'entity', width: 26 },
+      { header: 'Actor', key: 'actor', width: 24 },
+      { header: 'Role', key: 'role', width: 18 },
+      { header: 'Outcome', key: 'outcome', width: 24 },
+      { header: 'Treasurer Override By', key: 'overriddenBy', width: 24 },
+      { header: 'Override Justification', key: 'overrideReason', width: 32 },
+      { header: 'Details', key: 'details', width: 40 },
     ];
-    const rows = filteredRecords.map((r: SodExceptionRecord) => [
-      r.timestamp.slice(0, 10),
-      r.ruleType,
-      `${r.entityType} (${r.entityId})`,
-      r.actorUserName,
-      r.actorRole,
-      r.isOverridden ? 'Treasurer Override Applied' : 'Blocked by SoD Rule',
-      r.overriddenByTreasurerName || '-',
-      (r.overrideReason || '-').replace(/"/g, '""'),
-      r.details.replace(/"/g, '""'),
-    ]);
+    const data = filteredRecords.map((r: SodExceptionRecord) => ({
+      date: r.timestamp.slice(0, 10),
+      ruleType: r.ruleType,
+      entity: `${r.entityType} (${r.entityId})`,
+      actor: r.actorUserName,
+      role: r.actorRole,
+      outcome: r.isOverridden ? 'Treasurer Override Applied' : 'Blocked by SoD Rule',
+      overriddenBy: r.overriddenByTreasurerName || '-',
+      overrideReason: r.overrideReason || '-',
+      details: r.details,
+    }));
 
-    const csv = [
-      headers.join(','),
-      ...rows.map((row) => row.map((c) => `"${c}"`).join(',')),
-    ].join('\n');
-
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `SoD_Exceptions_Report_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    if (format === 'excel') {
+      await exportReportToExcel({
+        filename: `SoD_Exceptions_Report_${today}.xlsx`,
+        sheetName: 'SoD Exceptions',
+        reportTitle: 'Separation of Duties (SoD) Exceptions & Overrides Report',
+        churchName: defaultChurchSettings.churchName,
+        branchName: defaultChurchSettings.branchName,
+        periodText: `As at ${today}`,
+        currency: 'GHS',
+        columns,
+        data,
+        summaryRows: [{ label: 'Total Recorded SoD Events', value: String(filteredRecords.length) }],
+      });
+    } else {
+      downloadCsv(
+        `SoD_Exceptions_Report_${today}.csv`,
+        generateCsv(
+          columns.map((c) => c.header),
+          data.map((row) => columns.map((c) => String(row[c.key as keyof typeof row] ?? '')))
+        )
+      );
+    }
   };
 
   return (
@@ -113,7 +123,15 @@ export const SodExceptionsReportPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={() => void handleExport('excel')}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-card)] hover:bg-[var(--surface-panel)] text-[var(--text-primary)] text-[13px] font-semibold transition cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-[var(--text-muted)]" />
+            <span>Export Excel for Auditor</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport('csv')}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-card)] hover:bg-[var(--surface-panel)] text-[var(--text-primary)] text-[13px] font-semibold transition cursor-pointer"
           >
             <Download className="w-4 h-4 text-[var(--text-muted)]" />

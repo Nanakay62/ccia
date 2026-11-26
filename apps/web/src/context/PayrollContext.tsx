@@ -5,7 +5,7 @@
  * Follows separation of duties: preparer !== approver.
  */
 
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import type { StaffMember, PayrollRun, Payslip, PayrollStatus } from '@church/domain';
 import {
   createPayrollRun,
@@ -13,8 +13,11 @@ import {
   generateStaffPayslip,
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
+import { useTenant } from './TenantContext.js';
+import { useDemo } from './DemoContext.js';
 import { useLedger } from './LedgerContext.js';
 import { useSync } from './SyncContext.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 
 export interface SalaryHistoryRecord {
   readonly id: string;
@@ -183,78 +186,146 @@ export const INITIAL_RATE_TABLE: PayrollRateTable = {
   payeDueDayOfMonth: 15,
 };
 
-export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser } = useAuth();
-  const { addEntry } = useLedger();
-  const { enqueueItem } = useSync();
+const SEED_SALARY_HISTORY: SalaryHistoryRecord[] = [
+  {
+    id: 'sal-hist-01',
+    staffId: 'stf-001',
+    staffNumber: 'STF-001',
+    fullName: 'Rev. Emmanuel Addo',
+    effectiveDate: '01 Jan 2026',
+    previousBasicPesewas: 400000n,
+    newBasicPesewas: 450000n,
+    changedBy: 'Akosua Osei (Finance Secretary)',
+    approvedBy: 'Kofi Mensah (Treasurer)',
+    reason: 'Annual cost-of-living salary adjustment approved in 2026 General Budget',
+  },
+  {
+    id: 'sal-hist-02',
+    staffId: 'stf-003',
+    staffNumber: 'STF-003',
+    fullName: 'Kwame Agyeman',
+    effectiveDate: '01 Jan 2026',
+    previousBasicPesewas: 250000n,
+    newBasicPesewas: 280000n,
+    changedBy: 'Akosua Osei (Finance Secretary)',
+    approvedBy: 'Kofi Mensah (Treasurer)',
+    reason: 'Administrative scope promotion increment',
+  },
+];
 
-  const [staffList, setStaffList] = useState<StaffMember[]>(INITIAL_STAFF);
-  const [rateTable] = useState<PayrollRateTable>(INITIAL_RATE_TABLE);
-  const [salaryHistory, setSalaryHistory] = useState<SalaryHistoryRecord[]>([
-    {
-      id: 'sal-hist-01',
-      staffId: 'stf-001',
-      staffNumber: 'STF-001',
-      fullName: 'Rev. Emmanuel Addo',
-      effectiveDate: '01 Jan 2026',
-      previousBasicPesewas: 400000n,
-      newBasicPesewas: 450000n,
-      changedBy: 'Akosua Osei (Finance Secretary)',
-      approvedBy: 'Kofi Mensah (Treasurer)',
-      reason: 'Annual cost-of-living salary adjustment approved in 2026 General Budget',
-    },
-    {
-      id: 'sal-hist-02',
-      staffId: 'stf-003',
-      staffNumber: 'STF-003',
-      fullName: 'Kwame Agyeman',
-      effectiveDate: '01 Jan 2026',
-      previousBasicPesewas: 250000n,
-      newBasicPesewas: 280000n,
-      changedBy: 'Akosua Osei (Finance Secretary)',
-      approvedBy: 'Kofi Mensah (Treasurer)',
-      reason: 'Administrative scope promotion increment',
-    },
-  ]);
-
-  const [payrollRuns, setPayrollRuns] = useState<PayrollRun[]>(() => {
-    // Seed initial October 2026 payroll run per Section 3.2:
-    // Status APPROVED with payDate 28 Oct 2026 (overdue as of 02 Nov 2026), awaiting payment.
-    const initialRun = createPayrollRun({
-      id: 'pr-2026-10',
-      branchId: currentUser.branchId,
-      payrollNumber: 'PR-2026-10',
-      periodMonth: 10,
-      periodYear: 2026,
-      payDate: '2026-10-28',
-      fundId: 'fund-gen',
-      expenseAccountId: 'acct-5010',
-      bankAccountId: 'acct-1030',
-      staff: INITIAL_STAFF,
-      status: 'APPROVED',
-      preparedById: 'usr-finsec-01',
-      preparedByName: 'Akosua Osei (Finance Secretary)',
-      preparedAt: '2026-10-25T10:00:00Z',
-      authorizedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
-      rateTableVersion: 'GRA-SSNIT-2026-v1',
-    });
-
-    return [
-      {
-        ...initialRun,
-        status: 'APPROVED' as PayrollStatus,
-        approvedById: 'usr-pastor-01',
-        approvedByName: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
-        approvedAt: '2026-10-28T14:30:00Z',
-        approvalComment: 'Approved for October disbursement per church personnel budget.',
-        journalEntryId: 'JE-0231',
-        statutorySsnitPaid: false,
-        statutoryPayePaid: false,
-      },
-    ];
+function buildInitialSeedPayrollRuns(branchId: string): PayrollRun[] {
+  const initialRun = createPayrollRun({
+    id: 'pr-2026-10',
+    branchId,
+    payrollNumber: 'PR-2026-10',
+    periodMonth: 10,
+    periodYear: 2026,
+    payDate: '2026-10-28',
+    fundId: 'fund-gen',
+    expenseAccountId: 'acct-5010',
+    bankAccountId: 'acct-1030',
+    staff: INITIAL_STAFF,
+    status: 'APPROVED',
+    preparedById: 'usr-finsec-01',
+    preparedByName: 'Akosua Osei (Finance Secretary)',
+    preparedAt: '2026-10-25T10:00:00Z',
+    authorizedBy: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
+    rateTableVersion: 'GRA-SSNIT-2026-v1',
   });
 
-  const [activeRunId, setActiveRunId] = useState<string | null>('pr-2026-10');
+  return [
+    {
+      ...initialRun,
+      status: 'APPROVED' as PayrollStatus,
+      approvedById: 'usr-pastor-01',
+      approvedByName: 'Rev. Emmanuel Addo (Senior Pastor / Elder)',
+      approvedAt: '2026-10-28T14:30:00Z',
+      approvalComment: 'Approved for October disbursement per church personnel budget.',
+      journalEntryId: 'JE-0231',
+      statutorySsnitPaid: false,
+      statutoryPayePaid: false,
+    },
+  ];
+}
+
+export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { currentUser } = useAuth();
+  const { activeChurchId, assertWritable } = useTenant();
+  const { isDemoMode, demoResetKey, markDemoChanged } = useDemo();
+  const { addEntry } = useLedger();
+  const { enqueueItem } = useSync();
+  const useSeedFallback = isDemoMode || isDefaultTenant(activeChurchId);
+  const loadedTenantRef = useRef({ churchId: activeChurchId, isDemo: isDemoMode });
+
+  const [staffList, setStaffList] = useState<StaffMember[]>(() =>
+    loadFromStore('payroll_staff', isDemoMode, useSeedFallback ? INITIAL_STAFF : [], activeChurchId)
+  );
+  const [rateTable] = useState<PayrollRateTable>(INITIAL_RATE_TABLE);
+  const [salaryHistory, setSalaryHistory] = useState<SalaryHistoryRecord[]>(() =>
+    loadFromStore(
+      'payroll_salary_history',
+      isDemoMode,
+      useSeedFallback ? SEED_SALARY_HISTORY : [],
+      activeChurchId
+    )
+  );
+
+  const [payrollRuns, setPayrollRuns] = useState<PayrollRun[]>(() =>
+    loadFromStore(
+      'payroll_runs',
+      isDemoMode,
+      useSeedFallback ? buildInitialSeedPayrollRuns(activeChurchId) : [],
+      activeChurchId
+    )
+  );
+
+  const [activeRunId, setActiveRunId] = useState<string | null>(() => {
+    const initial = loadFromStore(
+      'payroll_runs',
+      isDemoMode,
+      useSeedFallback ? buildInitialSeedPayrollRuns(activeChurchId) : [],
+      activeChurchId
+    );
+    return initial[0]?.id ?? null;
+  });
+
+  useEffect(() => {
+    loadedTenantRef.current = { churchId: activeChurchId, isDemo: isDemoMode };
+    setStaffList(
+      loadFromStore('payroll_staff', isDemoMode, useSeedFallback ? INITIAL_STAFF : [], activeChurchId)
+    );
+    setSalaryHistory(
+      loadFromStore(
+        'payroll_salary_history',
+        isDemoMode,
+        useSeedFallback ? SEED_SALARY_HISTORY : [],
+        activeChurchId
+      )
+    );
+    const reloadedRuns = loadFromStore(
+      'payroll_runs',
+      isDemoMode,
+      useSeedFallback ? buildInitialSeedPayrollRuns(activeChurchId) : [],
+      activeChurchId
+    );
+    setPayrollRuns(reloadedRuns);
+    setActiveRunId(reloadedRuns[0]?.id ?? null);
+  }, [isDemoMode, demoResetKey, activeChurchId, useSeedFallback]);
+
+  useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('payroll_staff', isDemoMode, staffList, activeChurchId);
+  }, [staffList, isDemoMode, activeChurchId]);
+
+  useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('payroll_salary_history', isDemoMode, salaryHistory, activeChurchId);
+  }, [salaryHistory, isDemoMode, activeChurchId]);
+
+  useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('payroll_runs', isDemoMode, payrollRuns, activeChurchId);
+  }, [payrollRuns, isDemoMode, activeChurchId]);
 
   const activeRun = useMemo(() => {
     if (!activeRunId) return payrollRuns[0] || null;
@@ -282,6 +353,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const addStaffMember = useCallback(
     (input: Omit<StaffMember, 'id' | 'staffNumber'>): StaffMember => {
+      assertWritable('Add staff member');
       const nextNum = staffList.length + 1;
       const staffNumber = `STF-${String(nextNum).padStart(3, '0')}`;
       const newStaff: StaffMember = {
@@ -291,15 +363,17 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
 
       setStaffList((prev) => [...prev, newStaff]);
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`registered new staff member ${newStaff.fullName} (${staffNumber})`, newStaff.id);
 
       return newStaff;
     },
-    [logPayrollAudit, staffList.length]
+    [assertWritable, isDemoMode, markDemoChanged, logPayrollAudit, staffList.length]
   );
 
   const updateStaffMember = useCallback(
     (id: string, updates: Partial<StaffMember>, changeReason?: string) => {
+      assertWritable('Update staff member');
       setStaffList((prev) => {
         const existing = prev.find((s) => s.id === id);
         if (!existing) return prev;
@@ -327,9 +401,10 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return prev.map((s) => (s.id === id ? { ...s, ...updates } : s));
       });
 
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`updated staff details for ID ${id}`, id);
     },
-    [currentUser, logPayrollAudit]
+    [assertWritable, currentUser, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const runMonthlyPayroll = useCallback(
@@ -341,6 +416,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
       expenseAccountId: string;
       bankAccountId: string;
     }) => {
+      assertWritable('Run monthly payroll');
       const runId = `pr-${params.periodYear}-${String(params.periodMonth).padStart(2, '0')}`;
       const payrollNumber = `PR-${params.periodYear}-${String(params.periodMonth).padStart(2, '0')}`;
 
@@ -365,15 +441,17 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setPayrollRuns((prev) => [run, ...prev.filter((r) => r.id !== runId)]);
       setActiveRunId(run.id);
 
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`prepared draft payroll run ${run.payrollNumber}`, run.id);
 
       return { payrollRun: run };
     },
-    [currentUser, staffList, rateTable.version, logPayrollAudit]
+    [assertWritable, currentUser, staffList, rateTable.version, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const submitPayrollForApproval = useCallback(
     (runId: string) => {
+      assertWritable('Submit payroll for approval');
       setPayrollRuns((prev) =>
         prev.map((r) => {
           if (r.id !== runId) return r;
@@ -384,13 +462,15 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         })
       );
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`submitted payroll run ${runId} for approval`, runId);
     },
-    [logPayrollAudit]
+    [assertWritable, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const approvePayrollRun = useCallback(
     (runId: string, comment?: string) => {
+      assertWritable('Approve payroll run');
       const run = payrollRuns.find((r) => r.id === runId);
       if (!run) return;
 
@@ -427,13 +507,15 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
 
       setPayrollRuns((prev) => prev.map((r) => (r.id === runId ? approvedRun : r)));
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`approved payroll run ${run.payrollNumber} and posted entry ${journalEntryId}`, runId);
     },
-    [payrollRuns, currentUser, addEntry, logPayrollAudit]
+    [assertWritable, payrollRuns, currentUser, addEntry, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const markPayrollAsPaid = useCallback(
     (runId: string, paymentRef: string, payDate: string) => {
+      assertWritable('Mark payroll as paid');
       if (!paymentRef.trim()) {
         throw new Error('Payment reference (bank batch or MoMo transfer ID) is required.');
       }
@@ -448,13 +530,15 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         })
       );
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`marked payroll ${runId} as paid with reference ${paymentRef}`, runId);
     },
-    [logPayrollAudit]
+    [assertWritable, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const markStatutoryAsPaid = useCallback(
     (runId: string, type: 'SSNIT' | 'GRA', paymentRef: string, payDate: string) => {
+      assertWritable('Mark statutory payroll remittance paid');
       if (!paymentRef.trim()) {
         throw new Error('Remittance transaction reference is required.');
       }
@@ -478,13 +562,15 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         })
       );
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(`marked statutory ${type} payment as paid with reference ${paymentRef}`, runId);
     },
-    [logPayrollAudit]
+    [assertWritable, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const setTaxOverride = useCallback(
     (runId: string, staffId: string, amountPesewas: bigint, reason: string) => {
+      assertWritable('Apply payroll tax override');
       if (!reason.trim()) {
         throw new Error('A reason is required to manually override statutory tax.');
       }
@@ -528,12 +614,13 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })
       );
 
+      if (isDemoMode) markDemoChanged();
       logPayrollAudit(
         `applied tax override for staff ${staffId} in run ${runId}: GHS ${(Number(amountPesewas) / 100).toFixed(2)} (Reason: ${reason})`,
         runId
       );
     },
-    [logPayrollAudit]
+    [assertWritable, isDemoMode, markDemoChanged, logPayrollAudit]
   );
 
   const getPayslipsForRun = useCallback(

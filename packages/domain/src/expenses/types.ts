@@ -48,9 +48,12 @@ export interface Vendor {
   readonly createdAt: string;
 }
 
+export type VoucherStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+
 export interface PaymentVoucher {
   readonly id: string;
   readonly branchId: string;
+  readonly churchId?: string;
   readonly voucherNumber: string; // e.g. "PV-FS-D01-000042"
   readonly requisitionId?: string;
   readonly requisitionNumber?: string;
@@ -68,6 +71,8 @@ export interface PaymentVoucher {
   readonly withholdingTaxPesewas: bigint;
   readonly netPayablePesewas: bigint;
   readonly voucherDate: string;
+  readonly status?: VoucherStatus;
+  readonly receiptImageUrl?: string;
   readonly chequeNumber?: string;
   readonly momoNetwork?: string;
   readonly momoReference?: string;
@@ -76,6 +81,8 @@ export interface PaymentVoucher {
   readonly preparedByName: string;
   readonly authorizedById?: string;
   readonly authorizedByName?: string;
+  readonly approvedByUserId?: string;
+  readonly rejectionReason?: string;
   readonly journalEntryId?: string;
   readonly createdAt: string;
 }

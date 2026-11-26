@@ -210,17 +210,17 @@ export const PastorElderDashboard: React.FC<PastorElderDashboardProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-semibold text-sm text-[var(--text-primary)]">
-                      {req.requisitionNumber}
+                      {req.reqNumber || req.requisitionNumber}
                     </span>
                     <span className="text-[11px] bg-[var(--surface-subtle)] px-2 py-0.5 rounded border border-[var(--surface-border)]">
-                      {req.department}
+                      {req.departmentName || req.department}
                     </span>
                   </div>
                   <div className="text-sm font-medium text-[var(--text-primary)]">
                     {req.purpose}
                   </div>
                   <div className="text-[11px] text-[var(--text-secondary)]">
-                    Requested by {req.requestedBy} • Payee: {req.payeeName}
+                    Requested by {req.submittedByName || req.requestedBy} • Fund: {req.fundName || 'General Fund'}
                   </div>
                 </div>
 
@@ -228,7 +228,7 @@ export const PastorElderDashboard: React.FC<PastorElderDashboardProps> = ({
                   <div className="text-right">
                     <div className="text-base font-semibold text-[var(--text-primary)]">
                       <MoneyCell
-                        amountMajor={Number(req.totalAmountPesewas) / 100}
+                        amountMajor={Number(req.estimatedAmountPesewas ?? req.totalAmountPesewas ?? 0n) / 100}
                         currency={currency}
                       />
                     </div>

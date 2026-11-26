@@ -4,7 +4,7 @@
  * Strictly adheres to privacy controls, append-only reversals, and ties out to general ledger.
  */
 
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import type {
   TitheBatch,
   TitheRecord,
@@ -27,12 +27,13 @@ import {
   createJournalEntry,
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
+import { useTenant } from './TenantContext.js';
 import { useDemo } from './DemoContext.js';
 import { useLedger, INITIAL_ACCOUNTS, INITIAL_FUNDS } from './LedgerContext.js';
 import { useCashbook } from './CashbookContext.js';
 import { useGiving } from './GivingContext.js';
 import { useSync } from './SyncContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 
 export interface TithesContextType {
@@ -498,76 +499,140 @@ function generateSeedTitheRecords(): TitheRecord[] {
 
 export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
-  const { isDemoMode } = useDemo();
+  const { activeChurchId, assertWritable } = useTenant();
+  const { isDemoMode, demoResetKey } = useDemo();
   const { enqueueItem } = useSync();
   const { recordPayment, recordReceipt, cashAccounts } = useCashbook();
   const { accounts, funds, addEntry } = useLedger();
   const { members } = useGiving();
+  const useSeedFallback = isDemoMode || isDefaultTenant(activeChurchId);
 
   const [batches, setBatches] = useState<TitheBatch[]>(() => {
-    return loadFromStore<TitheBatch[]>('tithe_batches', isDemoMode, isDemoMode ? SEED_TITHE_BATCHES : []);
+    return loadFromStore<TitheBatch[]>(
+      'tithe_batches',
+      isDemoMode,
+      useSeedFallback ? SEED_TITHE_BATCHES : [],
+      activeChurchId
+    );
   });
 
   const [records, setRecords] = useState<TitheRecord[]>(() => {
-    return loadFromStore<TitheRecord[]>('tithe_records', isDemoMode, isDemoMode ? generateSeedTitheRecords() : []);
+    return loadFromStore<TitheRecord[]>(
+      'tithe_records',
+      isDemoMode,
+      useSeedFallback ? generateSeedTitheRecords() : [],
+      activeChurchId
+    );
   });
 
   const [settings, setSettings] = useState<TitheSettings>(() => {
-    return loadFromStore<TitheSettings>('tithe_settings', isDemoMode, DEFAULT_TITHE_SETTINGS) || DEFAULT_TITHE_SETTINGS;
+    return (
+      loadFromStore<TitheSettings>('tithe_settings', isDemoMode, DEFAULT_TITHE_SETTINGS, activeChurchId) ||
+      DEFAULT_TITHE_SETTINGS
+    );
   });
 
   const [remittanceRules, setRemittanceRules] = useState<TitheRemittanceRule[]>(() => {
     return (
-      loadFromStore<TitheRemittanceRule[]>('tithe_remittance_rules', isDemoMode, isDemoMode ? SEED_REMITTANCE_RULES : []) ||
-      (isDemoMode ? SEED_REMITTANCE_RULES : [])
+      loadFromStore<TitheRemittanceRule[]>(
+        'tithe_remittance_rules',
+        isDemoMode,
+        useSeedFallback ? SEED_REMITTANCE_RULES : [],
+        activeChurchId
+      ) || (useSeedFallback ? SEED_REMITTANCE_RULES : [])
     );
   });
 
   const [remittances, setRemittances] = useState<TitheRemittance[]>(() => {
     return (
-      loadFromStore<TitheRemittance[]>('tithe_remittances', isDemoMode, isDemoMode ? SEED_REMITTANCES : []) ||
-      (isDemoMode ? SEED_REMITTANCES : [])
+      loadFromStore<TitheRemittance[]>(
+        'tithe_remittances',
+        isDemoMode,
+        useSeedFallback ? SEED_REMITTANCES : [],
+        activeChurchId
+      ) || (useSeedFallback ? SEED_REMITTANCES : [])
     );
   });
 
-  // Save changes to storage
+  // Reload tenant-scoped tithes state on tenant switch or demo reset (BUG-01)
+  useEffect(() => {
+    setBatches(
+      loadFromStore<TitheBatch[]>(
+        'tithe_batches',
+        isDemoMode,
+        useSeedFallback ? SEED_TITHE_BATCHES : [],
+        activeChurchId
+      )
+    );
+    setRecords(
+      loadFromStore<TitheRecord[]>(
+        'tithe_records',
+        isDemoMode,
+        useSeedFallback ? generateSeedTitheRecords() : [],
+        activeChurchId
+      )
+    );
+    setSettings(
+      loadFromStore<TitheSettings>('tithe_settings', isDemoMode, DEFAULT_TITHE_SETTINGS, activeChurchId) ||
+        DEFAULT_TITHE_SETTINGS
+    );
+    setRemittanceRules(
+      loadFromStore<TitheRemittanceRule[]>(
+        'tithe_remittance_rules',
+        isDemoMode,
+        useSeedFallback ? SEED_REMITTANCE_RULES : [],
+        activeChurchId
+      ) || (useSeedFallback ? SEED_REMITTANCE_RULES : [])
+    );
+    setRemittances(
+      loadFromStore<TitheRemittance[]>(
+        'tithe_remittances',
+        isDemoMode,
+        useSeedFallback ? SEED_REMITTANCES : [],
+        activeChurchId
+      ) || (useSeedFallback ? SEED_REMITTANCES : [])
+    );
+  }, [isDemoMode, demoResetKey, activeChurchId, useSeedFallback]);
+
+  // Save changes to storage (scoped per tenant)
   const persistBatches = useCallback((newBatches: TitheBatch[]) => {
     setBatches(newBatches);
-    saveToStore('tithe_batches', isDemoMode, newBatches);
-  }, [isDemoMode]);
+    saveToStore('tithe_batches', isDemoMode, newBatches, activeChurchId);
+  }, [isDemoMode, activeChurchId]);
 
   const persistRecords = useCallback((newRecords: TitheRecord[]) => {
     setRecords(newRecords);
-    saveToStore('tithe_records', isDemoMode, newRecords);
-  }, [isDemoMode]);
+    saveToStore('tithe_records', isDemoMode, newRecords, activeChurchId);
+  }, [isDemoMode, activeChurchId]);
 
   const persistSettings = useCallback((newSettings: TitheSettings) => {
     setSettings(newSettings);
-    saveToStore('tithe_settings', isDemoMode, newSettings);
-  }, [isDemoMode]);
+    saveToStore('tithe_settings', isDemoMode, newSettings, activeChurchId);
+  }, [isDemoMode, activeChurchId]);
 
   const persistRemittanceRules = useCallback((newRules: TitheRemittanceRule[]) => {
     setRemittanceRules(newRules);
-    saveToStore('tithe_remittance_rules', isDemoMode, newRules);
-  }, [isDemoMode]);
+    saveToStore('tithe_remittance_rules', isDemoMode, newRules, activeChurchId);
+  }, [isDemoMode, activeChurchId]);
 
   const persistRemittances = useCallback((newRemittances: TitheRemittance[]) => {
     setRemittances(newRemittances);
-    saveToStore('tithe_remittances', isDemoMode, newRemittances);
-  }, [isDemoMode]);
+    saveToStore('tithe_remittances', isDemoMode, newRemittances, activeChurchId);
+  }, [isDemoMode, activeChurchId]);
 
   // Privacy evaluation
   const canViewIndividualTithes = useMemo(() => {
     if (!currentUser) return false;
     const { role } = currentUser;
-    if (role === 'Treasurer' || role === 'Finance Secretary' || role === 'Auditor') {
-      return true;
-    }
-    if (role === 'Pastor / Elder' && settings?.allowPastorViewIndividual) {
+    if (
+      role === 'Treasurer' ||
+      role === 'Pastor / Elder' ||
+      role === 'Auditor'
+    ) {
       return true;
     }
     return false;
-  }, [currentUser, settings]);
+  }, [currentUser]);
 
   const safeEnqueue = useCallback((entityType: string, entityId: string, _action: 'INSERT' | 'UPDATE' | 'DELETE', payload: any) => {
     try {
@@ -593,6 +658,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       explainedUnallocated: bigint = 0n,
       unallocatedReason?: string
     ) => {
+      assertWritable('Save tithe batch draft');
       const batch = batches.find((b) => b.id === batchId);
       if (!batch) return;
       if (batch.status === 'POSTED') {
@@ -648,12 +714,13 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         details: `Saved draft with ${newRecordsList.length} member records, allocated ${summary.allocatedTotal} pesewas.`,
       });
     },
-    [batches, records, currentUser, persistRecords, persistBatches, safeEnqueue]
+    [assertWritable, batches, records, currentUser, persistRecords, persistBatches, safeEnqueue]
   );
 
   // Reconcile batch
   const reconcileBatch = useCallback(
     (batchId: string) => {
+      assertWritable('Reconcile tithe batch');
       const batch = batches.find((b) => b.id === batchId);
       if (!batch) return { success: false, error: 'Batch not found.' };
 
@@ -690,12 +757,13 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { success: true };
     },
-    [batches, records, currentUser, persistBatches, safeEnqueue]
+    [assertWritable, batches, records, currentUser, persistBatches, safeEnqueue]
   );
 
   // Post batch (Treasurer verification)
   const postBatch = useCallback(
     (batchId: string) => {
+      assertWritable('Post tithe batch');
       const batch = batches.find((b) => b.id === batchId);
       if (!batch) return { success: false, error: 'Batch not found.' };
 
@@ -733,12 +801,13 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { success: true };
     },
-    [batches, currentUser, settings?.requireTwoSignaturesToPost, persistBatches, safeEnqueue]
+    [assertWritable, batches, currentUser, settings?.requireTwoSignaturesToPost, persistBatches, safeEnqueue]
   );
 
   // Delete unposted draft tithe batch
   const deleteDraftBatch = useCallback(
     (batchId: string) => {
+      assertWritable('Delete draft tithe batch');
       const batch = batches.find((b) => b.id === batchId);
       if (!batch) return { success: false, error: 'Batch not found.' };
 
@@ -766,7 +835,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { success: true };
     },
-    [batches, records, currentUser, persistBatches, persistRecords, safeEnqueue]
+    [assertWritable, batches, records, currentUser, persistBatches, persistRecords, safeEnqueue]
   );
 
   // Record direct non-service tithe (posts GL receipt + tithe record)
@@ -784,6 +853,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       reference?: string;
       narration: string;
     }) => {
+      assertWritable('Record direct tithe');
       // 1. Post to Cashbook / General Ledger
       const targetCashAccount = cashAccounts.find((a) => a.id === input.cashAccountId) || cashAccounts[0]!;
       const targetFund = funds.find((f) => f.id === 'fund-gen') || funds[0]!;
@@ -839,12 +909,13 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return { record: newRecord, receiptRef: cashbookEntry.refNumber || cashbookEntry.id };
     },
-    [recordReceipt, cashAccounts, funds, accounts, currentUser, records, persistRecords, safeEnqueue]
+    [assertWritable, recordReceipt, cashAccounts, funds, accounts, currentUser, records, persistRecords, safeEnqueue]
   );
 
   // Reverse erroneous tithe record (append-only)
   const reverseTithe = useCallback(
     (recordId: string, reason: string) => {
+      assertWritable('Reverse tithe record');
       const original = records.find((r) => r.id === recordId);
       if (!original) throw new Error('Tithe record not found.');
 
@@ -870,7 +941,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return reversalRecord;
     },
-    [records, currentUser, persistRecords, safeEnqueue]
+    [assertWritable, records, currentUser, persistRecords, safeEnqueue]
   );
 
   // Create new batch from signed counting sheet
@@ -882,6 +953,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currency: string;
       countedTotal: bigint;
     }) => {
+      assertWritable('Create tithe batch from counting sheet');
       const newBatch: TitheBatch = {
         id: `tb-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         branchId: '00000000-0000-0000-0000-000000000001',
@@ -914,7 +986,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return newBatch;
     },
-    [batches, currentUser, persistBatches, safeEnqueue]
+    [assertWritable, batches, currentUser, persistBatches, safeEnqueue]
   );
 
   // Member Tithe Summary
@@ -997,14 +1069,16 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateSettings = useCallback(
     (newSettings: Partial<TitheSettings>) => {
+      assertWritable('Update tithe settings');
       const updated = { ...settings, ...newSettings };
       persistSettings(updated);
     },
-    [settings, persistSettings]
+    [assertWritable, settings, persistSettings]
   );
 
   const saveRemittanceRule = useCallback(
     (ruleData: Omit<TitheRemittanceRule, 'id' | 'createdAt'>, id?: string) => {
+      assertWritable('Save tithe remittance rule');
       if (currentUser?.role !== 'Treasurer') {
         throw new Error('Only the Treasurer is authorized to configure remittance rules.');
       }
@@ -1039,11 +1113,12 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return ruleToSave;
     },
-    [currentUser, remittanceRules, persistRemittanceRules]
+    [assertWritable, currentUser, remittanceRules, persistRemittanceRules]
   );
 
   const deleteRemittanceRule = useCallback(
     (id: string) => {
+      assertWritable('Delete tithe remittance rule');
       if (currentUser?.role !== 'Treasurer') {
         throw new Error('Only the Treasurer is authorized to delete remittance rules.');
       }
@@ -1058,11 +1133,12 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         details: `Deleted remittance rule ${id}.`,
       });
     },
-    [currentUser, remittanceRules, persistRemittanceRules]
+    [assertWritable, currentUser, remittanceRules, persistRemittanceRules]
   );
 
   const accrueMonthlyRemittance = useCallback(
     (period: string, ruleId?: string) => {
+      assertWritable('Accrue tithe remittance');
       const activeRule = ruleId
         ? remittanceRules.find((r) => r.id === ruleId)
         : remittanceRules.find((r) => r.isActive);
@@ -1171,6 +1247,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return remittanceItem;
     },
     [
+      assertWritable,
       remittanceRules,
       batches,
       records,
@@ -1194,6 +1271,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       momoNetwork?: string;
       notes?: string;
     }) => {
+      assertWritable('Pay tithe remittance via voucher');
       const remittance = remittances.find((r) => r.id === params.remittanceId);
       if (!remittance) {
         throw new Error('Remittance record not found.');
@@ -1270,6 +1348,7 @@ export const TithesProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return { remittance: updatedRemittance, voucherNumber };
     },
     [
+      assertWritable,
       remittances,
       remittanceRules,
       cashAccounts,
@@ -1377,4 +1456,8 @@ export const useTithes = (): TithesContextType => {
     };
   }
   return context;
+};
+
+export const useOptionalTithes = (): TithesContextType | null => {
+  return useContext(TithesContext) ?? null;
 };

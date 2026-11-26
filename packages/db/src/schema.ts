@@ -8,6 +8,181 @@ import { column, Schema, Table } from '@powersync/web';
  * UUIDs are stored as TEXT (standard in SQLite).
  */
 
+export const churches = new Table(
+  {
+    name: column.text,
+    short_name: column.text,
+    slug: column.text,
+    parent_church_id: column.text,
+    subscription_status: column.text,
+    subscription_tier: column.text,
+    subscription_expires_at: column.text,
+    logo_url: column.text,
+    primary_color: column.text,
+    report_header_text: column.text,
+    currency: column.text,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      slug: ['slug'],
+      parent: ['parent_church_id'],
+    },
+  }
+);
+
+export const church_memberships = new Table(
+  {
+    user_id: column.text,
+    church_id: column.text,
+    role: column.text,
+    is_active: column.integer,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      user: ['user_id'],
+      church: ['church_id'],
+    },
+  }
+);
+
+export const offering_categories = new Table(
+  {
+    church_id: column.text,
+    name: column.text,
+    is_restricted: column.integer,
+    hq_remittance_percent: column.text,
+    linked_fund_id: column.text,
+    linked_account_id: column.text,
+    is_active: column.integer,
+    sort_order: column.integer,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      church_active: ['church_id', 'is_active'],
+    },
+  }
+);
+
+export const counting_sheet_items = new Table(
+  {
+    church_id: column.text,
+    counting_sheet_id: column.text,
+    offering_category_id: column.text,
+    payment_method: column.text,
+    currency: column.text,
+    amount: column.integer,
+    reference: column.text,
+    notes: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      church_sheet: ['church_id', 'counting_sheet_id'],
+    },
+  }
+);
+
+export const denomination_breakdowns = new Table(
+  {
+    church_id: column.text,
+    counting_sheet_item_id: column.text,
+    denomination_value: column.text,
+    quantity: column.integer,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      church_item: ['church_id', 'counting_sheet_item_id'],
+    },
+  }
+);
+
+export const audit_logs = new Table(
+  {
+    actor_user_id: column.text,
+    church_id: column.text,
+    action: column.text,
+    entity_type: column.text,
+    entity_id: column.text,
+    reason: column.text,
+    before_state: column.text,
+    after_state: column.text,
+    metadata: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      church_date: ['church_id', 'created_at'],
+    },
+  }
+);
+
+export const subscription_payments = new Table(
+  {
+    church_id: column.text,
+    idempotency_key: column.text,
+    amount_pesewas: column.integer,
+    currency: column.text,
+    period_months: column.integer,
+    payment_method: column.text,
+    payment_reference: column.text,
+    payment_date: column.text,
+    previous_expires_at: column.text,
+    new_expires_at: column.text,
+    notes: column.text,
+    recorded_by: column.text,
+    recorded_by_name: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      church_date: ['church_id', 'payment_date'],
+    },
+  }
+);
+
+export const church_support_notes = new Table({
+  church_id: column.text,
+  author_user_id: column.text,
+  author_name: column.text,
+  note_body: column.text,
+  created_at: column.text,
+});
+
+export const platform_settings = new Table({
+  single_assembly_monthly_pesewas: column.integer,
+  multi_branch_monthly_pesewas: column.integer,
+  trial_days: column.integer,
+  grace_period_days: column.integer,
+  reminder_offsets_days: column.text,
+  updated_at: column.text,
+});
+
+export const platform_announcements = new Table({
+  title: column.text,
+  message: column.text,
+  target_church_id: column.text,
+  is_active: column.integer,
+  created_by: column.text,
+  created_at: column.text,
+  expires_at: column.text,
+});
+
+export const renewal_reminders_log = new Table({
+  church_id: column.text,
+  offset_days: column.integer,
+  channel: column.text,
+  recipient: column.text,
+  message_preview: column.text,
+  sent_by: column.text,
+  sent_at: column.text,
+});
+
 export const branches = new Table({
   name: column.text,
   code: column.text,
@@ -718,6 +893,39 @@ export const bank_reconciliation_signoffs = new Table({
   signed_at: column.text,
 });
 
+export const offerings = new Table(
+  {
+    branch_id: column.text,
+    counting_sheet_id: column.text,
+    sheet_number: column.text,
+    offering_type: column.text, // GENERAL_OFFERING | SEED_FAITH
+    service_type: column.text,
+    record_date: column.text,
+    fund_id: column.text,
+    account_id: column.text, // acct-4020 | acct-4025
+    amount: column.integer,
+    currency: column.text,
+    exchange_rate: column.text,
+    method: column.text, // COUNTED_CASH | CASH | MOMO | BANK_TRANSFER | CHEQUE
+    source: column.text, // COUNTING_SHEET | DIRECT_ENTRY
+    reference: column.text,
+    journal_entry_id: column.text,
+    cash_account_id: column.text,
+    notes: column.text,
+    recorded_by: column.text,
+    is_reversal: column.integer,
+    reversal_of_id: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      sheet: ['counting_sheet_id'],
+      offering_type: ['offering_type'],
+      record_date: ['record_date'],
+    },
+  }
+);
+
 export const tithe_batches = new Table(
   {
     branch_id: column.text,
@@ -1312,6 +1520,17 @@ export const client_versions = new Table({
 });
 
 export const AppSchema = new Schema({
+  churches,
+  church_memberships,
+  offering_categories,
+  counting_sheet_items,
+  denomination_breakdowns,
+  audit_logs,
+  subscription_payments,
+  church_support_notes,
+  platform_settings,
+  platform_announcements,
+  renewal_reminders_log,
   branches,
   roles,
   users_profile,
@@ -1353,6 +1572,9 @@ export const AppSchema = new Schema({
   bank_reconciliations,
   bank_reconciliation_items,
   bank_reconciliation_signoffs,
+
+  // Offerings additions
+  offerings,
 
   // Tithes additions
   tithe_batches,

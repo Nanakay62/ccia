@@ -57,18 +57,45 @@ describe('Phase 8: Administration & Settings Specification (Section 5)', () => {
       </TestAppProviders>
     );
 
-    // Initial tab is Users and roles
-    expect(screen.getByText('Kofi Mensah')).toBeDefined();
-    expect(screen.getAllByText('Akosua Osei').length).toBeGreaterThan(0);
-    expect(screen.getByText('Rev. Emmanuel Addo')).toBeDefined();
+    // Initial tab is Users and roles (Calvary Crystal Church real team)
+    expect(screen.getAllByText("Agnes De'Graft Dickson").length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Rev. Diana').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Bishop Emmanuel Dankyi Anane').length).toBeGreaterThan(0);
     expect(screen.getByText('DEV-TR-01')).toBeDefined();
 
-    // Click "Change role" for Kofi Mensah
+    // Click "Change role" for Agnes De'Graft Dickson
     const changeRoleBtns = screen.getAllByRole('button', { name: 'Change role' });
     fireEvent.click(changeRoleBtns[0]!);
 
-    expect(screen.getByText(/Change Role for Kofi Mensah/i)).toBeDefined();
+    expect(screen.getByText(/Change Role for Agnes De'Graft Dickson/i)).toBeDefined();
     expect(screen.getByPlaceholderText(/Required: Changes to financial roles/i)).toBeDefined();
+  });
+
+  it('allows Chief Accountant to add a new team member onto any chosen team', async () => {
+    render(
+      <TestAppProviders>
+        <SettingsView />
+      </TestAppProviders>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Add team member/i }));
+    fireEvent.change(screen.getByLabelText(/Full Name \*/i), {
+      target: { value: 'Elder Kojo Mensah' },
+    });
+    fireEvent.change(screen.getByLabelText(/Officer Email Address \*/i), {
+      target: { value: 'kojo.mensah@calvarycrystal.org' },
+    });
+    fireEvent.change(screen.getByLabelText(/Assign to Team \*/i), {
+      target: { value: 'Counting Team' },
+    });
+    fireEvent.change(screen.getByLabelText(/Assigned Church Role \*/i), {
+      target: { value: 'Counter' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Onboard & Activate Officer/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Elder Kojo Mensah')).toBeDefined();
+    });
   });
 
   it('renders Audit log as a real table with plain sentences per Section 5.5', () => {

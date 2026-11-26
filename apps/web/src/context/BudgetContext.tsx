@@ -4,7 +4,7 @@
  * revisions audit trail, and real-time expense utilization monitoring.
  */
 
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import type { Budget, BudgetUtilization } from '@church/domain';
 import {
   createBudget,
@@ -12,9 +12,12 @@ import {
   calculateBudgetUtilization,
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
+import { useTenant } from './TenantContext.js';
+import { useDemo } from './DemoContext.js';
 import { useLedger } from './LedgerContext.js';
 import { useSync } from './SyncContext.js';
 import { defaultChurchSettings } from '../config/churchSettings.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../utils/database.js';
 
 export interface BudgetContextValue {
   readonly budgets: readonly Budget[];
@@ -70,11 +73,32 @@ export const INITIAL_BUDGET: Budget = createBudget({
 
 export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
+  const { activeChurchId, assertWritable } = useTenant();
+  const { isDemoMode, demoResetKey, markDemoChanged } = useDemo();
   const { entries, accounts } = useLedger();
   const { enqueueItem } = useSync();
+  const useSeedFallback = isDemoMode || isDefaultTenant(activeChurchId);
+  const loadedTenantRef = useRef({ churchId: activeChurchId, isDemo: isDemoMode });
 
-  const [budgets, setBudgets] = useState<Budget[]>([INITIAL_BUDGET]);
-  const [activeBudgetId, setActiveBudgetId] = useState<string | null>('bdg-2026');
+  const [budgets, setBudgets] = useState<Budget[]>(() =>
+    loadFromStore('budgets', isDemoMode, useSeedFallback ? [INITIAL_BUDGET] : [], activeChurchId)
+  );
+  const [activeBudgetId, setActiveBudgetId] = useState<string | null>(() => {
+    const initial = loadFromStore('budgets', isDemoMode, useSeedFallback ? [INITIAL_BUDGET] : [], activeChurchId);
+    return initial[0]?.id ?? null;
+  });
+
+  useEffect(() => {
+    loadedTenantRef.current = { churchId: activeChurchId, isDemo: isDemoMode };
+    const reloaded = loadFromStore('budgets', isDemoMode, useSeedFallback ? [INITIAL_BUDGET] : [], activeChurchId);
+    setBudgets(reloaded);
+    setActiveBudgetId(reloaded[0]?.id ?? null);
+  }, [isDemoMode, demoResetKey, activeChurchId, useSeedFallback]);
+
+  useEffect(() => {
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('budgets', isDemoMode, budgets, activeChurchId);
+  }, [budgets, isDemoMode, activeChurchId]);
 
   const activeBudget = useMemo(() => {
     if (!activeBudgetId) return budgets[0] || null;
@@ -96,6 +120,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notes?: string;
       }[];
     }): Budget => {
+      assertWritable('Create budget');
       const budgetId = `bdg-${input.year}-${Date.now()}`;
       const newBudget = createBudget({
         id: budgetId,
@@ -111,17 +136,21 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setBudgets((prev) => [newBudget, ...prev]);
       setActiveBudgetId(newBudget.id);
 
-      enqueueItem({
-        entityType: 'BUDGET',
-        entityId: newBudget.id,
-        action: 'UPDATE_BUDGET',
-        payload: newBudget,
-        deviceId: currentUser.deviceId,
-      });
+      if (isDemoMode) {
+        markDemoChanged();
+      } else {
+        enqueueItem({
+          entityType: 'BUDGET',
+          entityId: newBudget.id,
+          action: 'UPDATE_BUDGET',
+          payload: newBudget,
+          deviceId: currentUser.deviceId,
+        });
+      }
 
       return newBudget;
     },
-    [currentUser, enqueueItem]
+    [assertWritable, currentUser, enqueueItem, isDemoMode, markDemoChanged]
   );
 
   const applyRevision = useCallback(
@@ -130,6 +159,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       reason: string;
       updatedLines: readonly { readonly accountCode: string; readonly newAmountPesewas: bigint }[];
     }): Budget => {
+      assertWritable('Revise budget');
       const budget = budgets.find((b) => b.id === input.budgetId);
       if (!budget) throw new Error('Budget not found.');
 
@@ -144,17 +174,21 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setBudgets((prev) => prev.map((b) => (b.id === revised.id ? revised : b)));
 
-      enqueueItem({
-        entityType: 'BUDGET',
-        entityId: revised.id,
-        action: 'UPDATE_BUDGET',
-        payload: revised,
-        deviceId: currentUser.deviceId,
-      });
+      if (isDemoMode) {
+        markDemoChanged();
+      } else {
+        enqueueItem({
+          entityType: 'BUDGET',
+          entityId: revised.id,
+          action: 'UPDATE_BUDGET',
+          payload: revised,
+          deviceId: currentUser.deviceId,
+        });
+      }
 
       return revised;
     },
-    [budgets, currentUser, enqueueItem]
+    [assertWritable, budgets, currentUser, enqueueItem, isDemoMode, markDemoChanged]
   );
 
   const getUtilization = useCallback(

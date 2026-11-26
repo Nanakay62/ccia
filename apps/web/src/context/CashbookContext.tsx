@@ -5,7 +5,7 @@
  * Sub-ledger balances strictly tie to the general ledger accounts.
  */
 
-import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import type {
   CashAccount,
   CashbookEntry,
@@ -27,9 +27,10 @@ import {
 } from '@church/domain';
 import { useAuth } from './AuthContext.js';
 import { useDemo } from './DemoContext.js';
+import { useTenant } from './TenantContext.js';
 import { useLedger } from './LedgerContext.js';
 import { useSync } from './SyncContext.js';
-import { loadFromStore, saveToStore } from '../utils/database.js';
+import { DEFAULT_CHURCH_ID, loadFromStore, saveToStore } from '../utils/database.js';
 
 export interface CashbookFilter {
   readonly fromDate?: string;
@@ -119,6 +120,7 @@ export interface CashbookContextValue {
   readonly markChequePresented: (chequeId: string, presentedDate: string) => void;
   readonly cancelCheque: (chequeId: string, reason: string) => void;
   readonly getNextChequeNumber: (bankAccountId: string) => string;
+  readonly appendSubledgerEntry: (entry: CashbookEntry) => void;
 }
 
 const CashbookContext = createContext<CashbookContextValue | null>(null);
@@ -653,34 +655,51 @@ const DEFAULT_RECONCILIATIONS: BankReconciliation[] = [
 export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
   const { isDemoMode } = useDemo();
+  const { assertWritable } = useTenant();
   const { addEntry } = useLedger();
   const { enqueueItem } = useSync();
+  const activeChurchId = currentUser.churchId || currentUser.branchId || DEFAULT_CHURCH_ID;
+  const loadedTenantRef = useRef<{ churchId: string; isDemo: boolean }>({
+    churchId: activeChurchId,
+    isDemo: isDemoMode,
+  });
 
-  const [cashAccounts] = useState<CashAccount[]>(() => {
-    return loadFromStore('cash_accounts', isDemoMode, DEFAULT_CASH_ACCOUNTS);
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => {
+    return loadFromStore('cash_accounts', isDemoMode, DEFAULT_CASH_ACCOUNTS, activeChurchId);
   });
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('ca-cash-ghs');
 
   const [entries, setEntries] = useState<CashbookEntry[]>(() => {
-    return loadFromStore('cashbook_entries', isDemoMode, isDemoMode ? generateDemoEntries() : []);
+    return loadFromStore('cashbook_entries', isDemoMode, isDemoMode ? generateDemoEntries() : [], activeChurchId);
   });
 
   const [cheques, setCheques] = useState<ChequeItem[]>(() => {
-    return loadFromStore('cheques', isDemoMode, isDemoMode ? DEFAULT_CHEQUES : []);
+    return loadFromStore('cheques', isDemoMode, isDemoMode ? DEFAULT_CHEQUES : [], activeChurchId);
   });
 
   const [cashCounts, setCashCounts] = useState<CashCount[]>(() => {
-    return loadFromStore('cash_counts', isDemoMode, []);
+    return loadFromStore('cash_counts', isDemoMode, [], activeChurchId);
   });
 
   const [reconciliations, setReconciliations] = useState<BankReconciliation[]>(() => {
-    return loadFromStore('bank_reconciliations', isDemoMode, isDemoMode ? DEFAULT_RECONCILIATIONS : []);
+    return loadFromStore('bank_reconciliations', isDemoMode, isDemoMode ? DEFAULT_RECONCILIATIONS : [], activeChurchId);
   });
 
   const [statementLines, setStatementLines] = useState<BankStatementLine[]>(() => {
-    return loadFromStore('bank_statement_lines', isDemoMode, isDemoMode ? DEFAULT_STATEMENT_LINES : []);
+    return loadFromStore('bank_statement_lines', isDemoMode, isDemoMode ? DEFAULT_STATEMENT_LINES : [], activeChurchId);
   });
+
+  // Reload tenant-scoped state before allowing save effects to write (prevents cross-tenant overwrite, BUG-01)
+  useEffect(() => {
+    loadedTenantRef.current = { churchId: activeChurchId, isDemo: isDemoMode };
+    setCashAccounts(loadFromStore('cash_accounts', isDemoMode, DEFAULT_CASH_ACCOUNTS, activeChurchId));
+    setEntries(loadFromStore('cashbook_entries', isDemoMode, isDemoMode ? generateDemoEntries() : [], activeChurchId));
+    setCheques(loadFromStore('cheques', isDemoMode, isDemoMode ? DEFAULT_CHEQUES : [], activeChurchId));
+    setCashCounts(loadFromStore('cash_counts', isDemoMode, [], activeChurchId));
+    setReconciliations(loadFromStore('bank_reconciliations', isDemoMode, isDemoMode ? DEFAULT_RECONCILIATIONS : [], activeChurchId));
+    setStatementLines(loadFromStore('bank_statement_lines', isDemoMode, isDemoMode ? DEFAULT_STATEMENT_LINES : [], activeChurchId));
+  }, [activeChurchId, isDemoMode]);
 
   // Offline Sync Queue Helper
   const safeEnqueue = useCallback(
@@ -702,26 +721,31 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [isDemoMode, enqueueItem]
   );
 
-  // Save changes to localStorage
+  // Save changes to localStorage (only if loadedTenantRef matches activeChurchId/isDemoMode)
   useEffect(() => {
-    saveToStore('cashbook_entries', isDemoMode, entries);
-  }, [entries, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('cashbook_entries', isDemoMode, entries, activeChurchId);
+  }, [entries, isDemoMode, activeChurchId]);
 
   useEffect(() => {
-    saveToStore('cheques', isDemoMode, cheques);
-  }, [cheques, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('cheques', isDemoMode, cheques, activeChurchId);
+  }, [cheques, isDemoMode, activeChurchId]);
 
   useEffect(() => {
-    saveToStore('cash_counts', isDemoMode, cashCounts);
-  }, [cashCounts, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('cash_counts', isDemoMode, cashCounts, activeChurchId);
+  }, [cashCounts, isDemoMode, activeChurchId]);
 
   useEffect(() => {
-    saveToStore('bank_reconciliations', isDemoMode, reconciliations);
-  }, [reconciliations, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('bank_reconciliations', isDemoMode, reconciliations, activeChurchId);
+  }, [reconciliations, isDemoMode, activeChurchId]);
 
   useEffect(() => {
-    saveToStore('bank_statement_lines', isDemoMode, statementLines);
-  }, [statementLines, isDemoMode]);
+    if (loadedTenantRef.current.churchId !== activeChurchId || loadedTenantRef.current.isDemo !== isDemoMode) return;
+    saveToStore('bank_statement_lines', isDemoMode, statementLines, activeChurchId);
+  }, [statementLines, isDemoMode, activeChurchId]);
 
   const getEntriesForAccount = useCallback(
     (accountId: string, filter?: CashbookFilter): CashbookEntry[] => {
@@ -817,9 +841,10 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const recordReceipt = useCallback(
     (input: Omit<CreateReceiptInput, 'branchId' | 'createdBy' | 'deviceId'>) => {
+      assertWritable('Record cashbook receipt');
       const { journalEntry, cashbookEntry } = createCashbookReceipt({
         ...input,
-        branchId: '00000000-0000-0000-0000-000000000001',
+        branchId: activeChurchId,
         createdBy: currentUser.fullName,
         deviceId: 'DEV-FS-01',
       });
@@ -844,18 +869,19 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return { cashbookEntry };
     },
-    [currentUser.fullName, addEntry, safeEnqueue]
+    [assertWritable, activeChurchId, currentUser.fullName, addEntry, safeEnqueue]
   );
 
   const recordPayment = useCallback(
     (
       input: Omit<CreatePaymentInput, 'branchId' | 'createdBy' | 'deviceId' | 'currentBookBalance'>
     ) => {
+      assertWritable('Record cashbook payment');
       const currentBookBalance = getAccountSummary(input.cashAccount.id).closingBalance;
 
       const { journalEntry, cashbookEntry } = createCashbookPayment({
         ...input,
-        branchId: '00000000-0000-0000-0000-000000000001',
+        branchId: activeChurchId,
         createdBy: currentUser.fullName,
         deviceId: 'DEV-FS-01',
         currentBookBalance,
@@ -871,7 +897,7 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const newCheque: ChequeItem = {
           id: `chk-${Date.now()}`,
-          branchId: '00000000-0000-0000-0000-000000000001',
+          branchId: activeChurchId,
           bankAccountId: input.cashAccount.id,
           chequeNumber: input.chequeNumber,
           payee: input.paidTo,
@@ -907,18 +933,19 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return { cashbookEntry };
     },
-    [currentUser.fullName, getAccountSummary, addEntry, safeEnqueue]
+    [assertWritable, activeChurchId, currentUser.fullName, getAccountSummary, addEntry, safeEnqueue]
   );
 
   const recordTransfer = useCallback(
     (
       input: Omit<CreateTransferInput, 'branchId' | 'createdBy' | 'deviceId' | 'currentSourceBalance'>
     ) => {
+      assertWritable('Record cashbook transfer');
       const currentSourceBalance = getAccountSummary(input.fromAccount.id).closingBalance;
 
       const { journalEntry, sourceEntry, destinationEntry } = createCashbookTransfer({
         ...input,
-        branchId: '00000000-0000-0000-0000-000000000001',
+        branchId: activeChurchId,
         createdBy: currentUser.fullName,
         deviceId: 'DEV-FS-01',
         currentSourceBalance,
@@ -948,6 +975,7 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (
       countData: Omit<CashCount, 'id' | 'branchId' | 'bookBalance' | 'difference' | 'status'>
     ): CashCount => {
+      assertWritable('Record cash count');
       const bookBalance = getAccountSummary(countData.cashAccountId).closingBalance;
       const difference = countData.physicalBalance - bookBalance;
       const isBalanced = difference === 0n;
@@ -978,11 +1006,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return newCount;
     },
-    [currentUser.fullName, getAccountSummary, safeEnqueue]
+    [assertWritable, currentUser.fullName, getAccountSummary, safeEnqueue]
   );
 
   const updateChequeStatus = useCallback(
     (chequeId: string, status: ChequeItem['status'], cancelReason?: string) => {
+      assertWritable('Update cheque status');
       setCheques((prev) =>
         prev.map((c) => (c.id === chequeId ? { ...c, status, cancelReason } : c))
       );
@@ -993,7 +1022,7 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: currentUser.fullName,
       });
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const getReconciliationsForAccount = useCallback(
@@ -1007,6 +1036,7 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const saveReconciliation = useCallback(
     (rec: BankReconciliation) => {
+      assertWritable('Save bank reconciliation');
       setReconciliations((prev) => {
         const index = prev.findIndex((r) => r.id === rec.id);
         if (index >= 0) {
@@ -1023,11 +1053,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: currentUser.fullName,
       });
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const prepareReconciliation = useCallback(
     (recId: string, signoff: BankReconciliationSignoff) => {
+      assertWritable('Prepare bank reconciliation');
       setReconciliations((prev) =>
         prev.map((r) => {
           if (r.id === recId) {
@@ -1048,11 +1079,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: signoff.fullName,
       });
     },
-    [safeEnqueue]
+    [assertWritable, safeEnqueue]
   );
 
   const approveReconciliation = useCallback(
     (recId: string, signoff: BankReconciliationSignoff) => {
+      assertWritable('Approve bank reconciliation');
       setReconciliations((prev) =>
         prev.map((r) => {
           if (r.id === recId) {
@@ -1073,10 +1105,11 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: signoff.fullName,
       });
     },
-    [safeEnqueue]
+    [assertWritable, safeEnqueue]
   );
 
   const toggleClearedEntry = useCallback((recId: string, entryId: string) => {
+    assertWritable('Toggle cleared reconciliation item');
     setReconciliations((prev) =>
       prev.map((r) => {
         if (r.id === recId) {
@@ -1095,13 +1128,14 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return r;
       })
     );
-  }, []);
+  }, [assertWritable]);
 
   const importStatementLines = useCallback(
     (
       bankAccountId: string,
       lines: Array<Omit<BankStatementLine, 'id' | 'branchId' | 'createdAt'>>
     ) => {
+      assertWritable('Import bank statement lines');
       const newLines: BankStatementLine[] = lines.map((l, index) => ({
         ...l,
         id: `bsl-${Date.now()}-${index}`,
@@ -1117,11 +1151,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: currentUser.fullName,
       });
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const recordCheque = useCallback(
     (cheque: Omit<ChequeItem, 'id' | 'branchId'>): ChequeItem => {
+      assertWritable('Record cheque');
       const newCheque: ChequeItem = {
         ...cheque,
         id: `chk-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -1138,11 +1173,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return newCheque;
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const markChequePresented = useCallback(
     (chequeId: string, presentedDate: string) => {
+      assertWritable('Mark cheque presented');
       setCheques((prev) =>
         prev.map((c) =>
           c.id === chequeId ? { ...c, status: 'PRESENTED', presentedDate } : c
@@ -1155,11 +1191,12 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: currentUser.fullName,
       });
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const cancelCheque = useCallback(
     (chequeId: string, reason: string) => {
+      assertWritable('Cancel cheque');
       setCheques((prev) =>
         prev.map((c) =>
           c.id === chequeId ? { ...c, status: 'CANCELLED', cancelReason: reason } : c
@@ -1172,7 +1209,7 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         performedBy: currentUser.fullName,
       });
     },
-    [currentUser.fullName, safeEnqueue]
+    [assertWritable, currentUser.fullName, safeEnqueue]
   );
 
   const getNextChequeNumber = useCallback(
@@ -1213,6 +1250,9 @@ export const CashbookProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       markChequePresented,
       cancelCheque,
       getNextChequeNumber,
+      appendSubledgerEntry: (entry: CashbookEntry) => {
+        setEntries((prev) => (prev.some((e) => e.id === entry.id) ? prev : [entry, ...prev]));
+      },
     }),
     [
       cashAccounts,
@@ -1252,4 +1292,8 @@ export const useCashbook = (): CashbookContextValue => {
     throw new Error('useCashbook must be used within a CashbookProvider');
   }
   return context;
+};
+
+export const useOptionalCashbook = (): CashbookContextValue | null => {
+  return useContext(CashbookContext);
 };

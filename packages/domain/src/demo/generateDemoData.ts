@@ -142,7 +142,8 @@ export function generate6MonthsLedger(branchId: string, members: readonly Member
 
     // Sunday Offerings & Tithes (approx 12,000 to 18,000 GHS per week)
     const tithesGhs = BigInt(650000 + (w * 15000)); // 6,500 to 10,250 GHS
-    const generalOfferingGhs = BigInt(350000 + (w * 10000));
+    const generalOfferingGhs = BigInt(230000 + (w * 7000));
+    const seedFaithGhs = BigInt(120000 + (w * 3000));
     const buildingOfferingGhs = BigInt(180000 + (w * 5000));
     const welfareOfferingGhs = BigInt(100000 + (w * 3000));
 
@@ -151,7 +152,7 @@ export function generate6MonthsLedger(branchId: string, members: readonly Member
     // Rate 15.5000 -> 200 * 15.5 = 3100.00 GHS
     const usdEquivalentGhs = 310000n;
 
-    const totalGeneralIncomeGhs = tithesGhs + generalOfferingGhs;
+    const totalGeneralIncomeGhs = tithesGhs + generalOfferingGhs + seedFaithGhs;
 
     // Journal Entry for Sunday Service Income (Balanced)
     const entry = createJournalEntry({
@@ -227,6 +228,16 @@ export function generate6MonthsLedger(branchId: string, members: readonly Member
           description: 'General Offerings Income',
         },
         {
+          id: `demo-line-${weekNum}-6b`,
+          accountId: 'acct-4025', // Seed Faith Offerings
+          fundId: 'fund-gen',
+          originalCurrency: 'GHS',
+          originalAmount: seedFaithGhs,
+          exchangeRate: '1.0000',
+          isDebit: false,
+          description: 'Seed Faith Offerings Income',
+        },
+        {
           id: `demo-line-${weekNum}-7`,
           accountId: 'acct-4030', // Missions Special Offering
           fundId: 'fund-mis',
@@ -298,6 +309,7 @@ export function generate6MonthsLedger(branchId: string, members: readonly Member
       fundAllocations: [
         { fundId: 'fund-gen', fundName: 'General Fund', category: 'Tithe', amountPesewas: tithesGhs, currency: 'GHS' },
         { fundId: 'fund-gen', fundName: 'General Fund', category: 'General Offering', amountPesewas: generalOfferingGhs, currency: 'GHS' },
+        { fundId: 'fund-gen', fundName: 'General Fund', category: 'Seed Faith', amountPesewas: seedFaithGhs, currency: 'GHS' },
         { fundId: 'fund-bld', fundName: 'Building Fund', category: 'Building Pledge', amountPesewas: buildingOfferingGhs, currency: 'GHS' },
         { fundId: 'fund-mis', fundName: 'Missions & Outreach', category: 'Special Offering', amountPesewas: 20000n, currency: 'USD' },
       ],
