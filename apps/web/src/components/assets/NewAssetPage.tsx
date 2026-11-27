@@ -17,7 +17,7 @@ export const NewAssetPage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [categoryCode, setCategoryCode] = useState<FixedAssetCategoryCode>('SOUND_AV');
   const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('PURCHASED');
-  const [acquisitionDate, setAcquisitionDate] = useState('2026-10-25');
+  const [acquisitionDate, setAcquisitionDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [costGhs, setCostGhs] = useState('');
   const [location, setLocation] = useState('Main Sanctuary');
   const [custodian, setCustodian] = useState('Head of Sound');

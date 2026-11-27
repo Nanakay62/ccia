@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthProvider } from '../src/context/AuthContext.js';
 import { SyncProvider } from '../src/context/SyncContext.js';
+import { RouterProvider } from '../src/context/RouterContext.js';
 import { LockScreen } from '../src/components/LockScreen.js';
 import { saveToStore } from '../src/utils/database.js';
 
@@ -215,6 +216,35 @@ describe('Lock Screen Redesign & Specification Compliance', () => {
     // Clicking "Forgot PIN?" opens online sign in
     fireEvent.click(forgotPinBtn);
     expect(screen.getByText('Online Sign-In')).toBeDefined();
-    expect(screen.getByText(/Password \+ Two-Step/i)).toBeDefined();
+    expect(screen.getByText(/Email & Password/i)).toBeDefined();
+  });
+
+  it('8. hides tenant dropdown, other church names, 2-step verification field, and passkey button on #/login', () => {
+    window.location.hash = '#/login';
+
+    render(
+      <Wrapper>
+        <RouterProvider>
+          <LockScreen />
+        </RouterProvider>
+      </Wrapper>
+    );
+
+    expect(screen.getByText('Sign in to DycsonLedger')).toBeDefined();
+    expect(screen.getByLabelText(/Email address/i)).toBeDefined();
+    expect(screen.getByLabelText(/Password/i)).toBeDefined();
+
+    // No tenant enumeration dropdown or onboarded church names
+    expect(screen.queryByLabelText(/Church Workspace/i)).toBeNull();
+    expect(document.getElementById('lock-church-select')).toBeNull();
+    expect(screen.queryByText(/Grace Assembly/i)).toBeNull();
+    expect(screen.queryByText(/Maranatha Chapel/i)).toBeNull();
+    expect(screen.queryByText(/Calvary Crystal Church/i)).toBeNull();
+
+    // No 2-step verification code input or Passkey shortcut
+    expect(screen.queryByLabelText(/Two-step verification code/i)).toBeNull();
+    expect(document.getElementById('lock-mfa')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Passkey/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Switch user/i })).toBeNull();
   });
 });

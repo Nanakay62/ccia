@@ -125,22 +125,33 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [activeChurchId]);
 
-  // Needs Attention rejections queue
-  const [rejections, setRejections] = useState<SyncRejection[]>([
-    {
-      id: 'rej-seed-001',
-      transactionId: 'entry-old-88',
-      entityType: 'JOURNAL_ENTRY',
-      reason: 'Validation failed: Closed period cannot receive new postings (Period: 2026-09 closed on 2026-10-02).',
-      payload: {
-        document_number: 'JE-FS-000088',
-        entry_date: '2026-09-15',
-        narration: 'Belated September Youth Rally expense voucher',
+  const getInitialRejectionsForChurch = (cid: string): SyncRejection[] => {
+    if (cid !== DEFAULT_CHURCH_ID) return [];
+    return [
+      {
+        id: 'rej-seed-001',
+        transactionId: 'entry-old-88',
+        entityType: 'JOURNAL_ENTRY',
+        reason: 'Validation failed: Closed period cannot receive new postings (Period: 2026-09 closed on 2026-10-02).',
+        payload: {
+          document_number: 'JE-FS-000088',
+          entry_date: '2026-09-15',
+          narration: 'Belated September Youth Rally expense voucher',
+        },
+        deviceId: 'ACC-D02',
+        rejectedAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
       },
-      deviceId: 'ACC-D02',
-      rejectedAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-    },
-  ]);
+    ];
+  };
+
+  // Needs Attention rejections queue
+  const [rejections, setRejections] = useState<SyncRejection[]>(() =>
+    getInitialRejectionsForChurch(activeChurchId)
+  );
+
+  useEffect(() => {
+    setRejections(getInitialRejectionsForChurch(activeChurchId));
+  }, [activeChurchId]);
 
   // Concurrency conflicts queue
   const [conflicts, setConflicts] = useState<ConcurrencyConflict[]>([]);

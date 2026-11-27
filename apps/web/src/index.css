@@ -328,28 +328,9 @@ body.demo-mode-active::after {
   }
 }
 
-/* Glass effect #2: Hero phone preview shell (solid fallback, >= 85% opaque fill) */
-.landing-glass-phone {
-  background-color: #16255E;
-  border: 1px solid rgba(201, 212, 245, 0.28);
-}
-
-@supports (backdrop-filter: blur(12px)) {
-  .landing-glass-phone {
-    background-color: rgba(22, 37, 94, 0.86);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-  }
-}
-
 @media (prefers-reduced-transparency: reduce) {
   .landing-glass-nav {
     background-color: #FFFFFF !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-  .landing-glass-phone {
-    background-color: #16255E !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }

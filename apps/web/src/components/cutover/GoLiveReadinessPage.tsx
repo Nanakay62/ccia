@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { useLedger } from '../../context/LedgerContext.js';
+import { useAuth } from '../../context/AuthContext.js';
+import { useTenant } from '../../context/TenantContext.js';
 import { useDemo } from '../../context/DemoContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { ToastContext } from '../../context/ToastContext.js';
@@ -26,14 +28,18 @@ export const GoLiveReadinessPage: React.FC = () => {
     recordBackupAndRestoreTest,
     confirmGoLive,
   } = useLedger();
+  const { currentUser } = useAuth();
+  const { activeChurch } = useTenant();
   const { isDemoMode, requestExitDemoMode } = useDemo();
   const { goBack, navigate, navigateToTab } = useRouter();
   const toastCtx = useContext(ToastContext);
   const showToast = toastCtx?.showToast ?? (() => {});
 
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
-  const [treasurerSigner, setTreasurerSigner] = useState('Kofi Mensah (Treasurer)');
-  const [pastorSigner, setPastorSigner] = useState('Rev. Emmanuel Addo (Senior Pastor / Elder)');
+  const [treasurerSigner, setTreasurerSigner] = useState(
+    () => currentUser.fullName || 'Church Treasurer'
+  );
+  const [pastorSigner, setPastorSigner] = useState('Senior Pastor / Elder');
   const [permanentlyDisableDemo, setPermanentlyDisableDemo] = useState(true);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
@@ -49,7 +55,7 @@ export const GoLiveReadinessPage: React.FC = () => {
       });
       setIsConfirmModalOpen(false);
       showToast(
-        'Calvary Crystal Church is now LIVE. Setup window closed and demo mode locked.',
+        `${activeChurch.name} is now LIVE. Setup window closed and demo mode locked.`,
         'success'
       );
     } catch (err) {

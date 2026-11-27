@@ -237,7 +237,8 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
 
     expect(screen.getAllByText(/DycsonLedger/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Simple pricing in Ghana Cedis/i)).toBeDefined();
-    expect(screen.getByLabelText(/Mobile preview of Sunday counting sheet/i)).toBeDefined();
+    expect(screen.getByAltText(/Demo Assembly church accounting dashboard/i)).toBeDefined();
+    expect(screen.getByAltText(/Demo Assembly Sunday counting sheet on an Android phone/i)).toBeDefined();
 
     fireEvent.change(screen.getByPlaceholderText(/Victory Sanctuary Accra/i), {
       target: { value: 'New Covenant Temple' },
@@ -497,5 +498,106 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     expect(screen.getByTestId('active-slug').textContent).toBe('zion-blank-slate-chapel');
     expect(screen.getByTestId('user-slug').textContent).toBe('zion-blank-slate-chapel');
     expect(screen.getByTestId('cat-count').textContent).toBe('0');
+  });
+
+  it('13. routes church admins and invited members to their own church workspace from generic #/login without exposing other churches', async () => {
+    let authOps: ReturnType<typeof useAuth> | null = null;
+    let tenantOps: ReturnType<typeof useTenant> | null = null;
+
+    const LoginRedirectHarness: React.FC = () => {
+      authOps = useAuth();
+      tenantOps = useTenant();
+      const { route } = useRouter();
+      return (
+        <div>
+          <span data-testid="route-type">{route.type}</span>
+          <span data-testid="lock-state">{authOps.isLocked ? 'LOCKED' : 'UNLOCKED'}</span>
+          <span data-testid="active-slug">{tenantOps.activeChurch.slug}</span>
+          <span data-testid="user-role">{authOps.currentUser.role}</span>
+          <span data-testid="user-email">{authOps.currentUser.email}</span>
+          {route.type === 'login' && <LockScreen />}
+        </div>
+      );
+    };
+
+    window.location.hash = '#/login';
+
+    render(
+      <FullProviderWrapper>
+        <LoginRedirectHarness />
+      </FullProviderWrapper>
+    );
+
+    // Register a new church + an invited team member for that church
+    let createdChurch!: ReturnType<ReturnType<typeof useTenant>['provisionChurch']>;
+    act(() => {
+      createdChurch = tenantOps!.provisionChurch({
+        name: 'Bethel Chapel Accra',
+        shortName: 'Bethel Accra',
+        slug: 'bethel-accra',
+        subscriptionTier: 'single_assembly',
+        preset: 'STANDARD',
+        adminEmail: 'treasurer@bethelaccra.org',
+        adminPassword: 'BethelSecure2026!',
+      });
+      authOps!.registerTeamMemberLogin({
+        churchId: createdChurch.id,
+        churchSlug: createdChurch.slug,
+        churchName: createdChurch.name,
+        fullName: 'Sister Abena Boateng',
+        email: 'counter@bethelaccra.org',
+        password: 'CounterPass2026!',
+        role: 'Counter',
+      });
+      authOps!.lockApp();
+    });
+
+    // Generic login must not list any churches in a dropdown
+    expect(screen.queryByLabelText(/Church Workspace/i)).toBeNull();
+    expect(screen.queryByText(/Grace Assembly/i)).toBeNull();
+    expect(screen.queryByText(/Bethel Chapel Accra/i)).toBeNull();
+
+    // 1. Church admin signs in on generic #/login -> redirected straight to bethel-accra workspace
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: 'treasurer@bethelaccra.org' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Enter password/i), {
+      target: { value: 'BethelSecure2026!' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Sign in online/i }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('lock-state').textContent).toBe('UNLOCKED');
+    });
+    expect(screen.getByTestId('route-type').textContent).toBe('tab');
+    expect(screen.getByTestId('active-slug').textContent).toBe('bethel-accra');
+    expect(screen.getByTestId('user-email').textContent).toBe('treasurer@bethelaccra.org');
+
+    // 2. Log out and sign in as an invited member -> redirected straight to bethel-accra with Counter role
+    await act(async () => {
+      await authOps!.logout();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('route-type').textContent).toBe('login');
+    });
+
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: 'counter@bethelaccra.org' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Enter password/i), {
+      target: { value: 'CounterPass2026!' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Sign in online/i }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('lock-state').textContent).toBe('UNLOCKED');
+    });
+    expect(screen.getByTestId('active-slug').textContent).toBe('bethel-accra');
+    expect(screen.getByTestId('user-role').textContent).toBe('Counter');
+    expect(screen.getByTestId('user-email').textContent).toBe('counter@bethelaccra.org');
   });
 });

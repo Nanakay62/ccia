@@ -158,7 +158,13 @@ describe('Phase 8: Administration & Settings Specification (Section 5)', () => {
     // Switch to Periods and rates tab
     fireEvent.click(screen.getByRole('button', { name: 'Periods and rates' }));
     expect(screen.getByText(/USD exchange rate/i)).toBeDefined();
-    expect(screen.getByText(/Rate was set on 24 Oct 2026 \(9 days ago\)/i)).toBeDefined();
-    expect(screen.getByDisplayValue('15.5000')).toBeDefined();
+    expect(screen.getByText(/Rate was set on/i)).toBeDefined();
+    const rateInput = screen.getByDisplayValue('15.5000') as HTMLInputElement;
+    expect(rateInput).toBeDefined();
+
+    // Update exchange rate dynamically
+    fireEvent.change(rateInput, { target: { value: '16.2500' } });
+    fireEvent.click(screen.getByRole('button', { name: /Update exchange rate/i }));
+    expect(screen.getByDisplayValue('16.2500')).toBeDefined();
   });
 });

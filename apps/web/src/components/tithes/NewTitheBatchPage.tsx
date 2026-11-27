@@ -11,7 +11,7 @@ export const NewTitheBatchPage: React.FC = () => {
   const { showToast } = useToast();
   const { goBack, navigate } = useRouter();
 
-  const [serviceDate, setServiceDate] = useState('2026-10-25');
+  const [serviceDate, setServiceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [serviceName, setServiceName] = useState('Sunday Morning Service - Tithe Batch');
   const [countingSheetId, setCountingSheetId] = useState('CS-0042');
   const [countedTotalGhs, setCountedTotalGhs] = useState('');

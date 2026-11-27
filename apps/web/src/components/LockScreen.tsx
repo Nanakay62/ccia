@@ -5,10 +5,10 @@ import {
   AlertTriangle,
   ArrowRight,
   RefreshCw,
-  Fingerprint,
   Delete,
   Lock,
 } from 'lucide-react';
+import type { Role } from '@church/domain';
 import { useAuth } from '../context/AuthContext.js';
 import { useTenant } from '../context/TenantContext.js';
 import { useSync } from '../context/SyncContext.js';
@@ -44,18 +44,19 @@ export const LockScreen: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isShaking, setIsShaking] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
-  const activeChurches = useMemo(
-    () => churches.filter((c) => !c.isArchived),
-    [churches]
-  );
   const isGenericChurchLogin = route.type === 'login' && !route.slug;
 
   // Online Sign-In state
   const [email, setEmail] = useState(currentUser.email || '');
   const [password, setPassword] = useState('');
-  const [mfaCode, setMfaCode] = useState('');
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [isSubmittingOnline, setIsSubmittingOnline] = useState(false);
+  const [pendingWorkspaces, setPendingWorkspaces] = useState<Array<{
+    churchId: string;
+    churchSlug: string;
+    churchName: string;
+    role: Role;
+  }> | null>(null);
 
   // Calculate offline window status
   const elapsedDays = Math.max(
@@ -83,27 +84,34 @@ export const LockScreen: React.FC = () => {
     if (route.type === 'login' && !route.slug) {
       setEmail('');
       setPassword('');
-      setMfaCode('');
       setOnlineError(null);
+      setPendingWorkspaces(null);
     } else if (activeChurch.id !== currentUser.branchId && activeChurch.email) {
       setEmail(activeChurch.email);
+      setPendingWorkspaces(null);
     } else {
       setEmail(currentUser.email || activeChurch.email || '');
+      setPendingWorkspaces(null);
     }
     setPin('');
     setErrorMessage(null);
   }, [currentUser, activeChurch.id, activeChurch.email, route]);
 
   const completeWorkspaceEntry = useCallback(
-    (overrideChurchId?: string, signedInEmail?: string) => {
+    (
+      overrideChurchId?: string,
+      signedInEmail?: string,
+      overrideChurchName?: string,
+      overrideChurchSlug?: string
+    ) => {
       const targetId =
         overrideChurchId || (route.type === 'login' && route.slug ? activeChurch?.id : undefined);
       if (targetId) {
         const targetChurch = churches.find((c) => c.id === targetId);
         switchChurch(
           targetId,
-          targetChurch?.name || activeChurch?.name,
-          targetChurch?.slug || activeChurch?.slug
+          overrideChurchName || targetChurch?.name || activeChurch?.name,
+          overrideChurchSlug || targetChurch?.slug || activeChurch?.slug
         );
       }
       if (route.type === 'login') {
@@ -269,32 +277,19 @@ export const LockScreen: React.FC = () => {
       const res = await signInOnlineWithMfa({
         email,
         password,
-        mfaTokenOrRecovery: mfaCode,
       });
 
       if (!res.success) {
         setOnlineError(res.error || 'Sign-in failed. Please check your credentials.');
+      } else if (res.matchedChurches && res.matchedChurches.length > 1 && isGenericChurchLogin) {
+        setPendingWorkspaces(res.matchedChurches);
       } else {
-        completeWorkspaceEntry(res.authenticatedChurchId, email);
-      }
-    } finally {
-      setIsSubmittingOnline(false);
-    }
-  };
-
-  const handlePasskeySignIn = async () => {
-    setOnlineError(null);
-    setIsSubmittingOnline(true);
-    try {
-      const res = await signInOnlineWithMfa({
-        email,
-        password: '1234',
-        mfaTokenOrRecovery: '123456',
-      });
-      if (!res.success) {
-        setOnlineError(res.error || 'Passkey verification failed');
-      } else {
-        completeWorkspaceEntry(res.authenticatedChurchId);
+        completeWorkspaceEntry(
+          res.authenticatedChurchId,
+          email,
+          res.authenticatedChurchName,
+          res.authenticatedChurchSlug
+        );
       }
     } finally {
       setIsSubmittingOnline(false);
@@ -378,47 +373,49 @@ export const LockScreen: React.FC = () => {
           <div className="space-y-1">
             <h1 className="font-ui text-[26px] sm:text-[28px] font-semibold tracking-tight text-[#101C4D] leading-tight">
               {isGenericChurchLogin
-                ? 'Church workspace sign-in'
+                ? 'Sign in to DycsonLedger'
                 : activeChurch.name || defaultChurchSettings.churchName}
             </h1>
             <h2 className="sr-only">App Locked</h2>
             <p className="text-[15px] text-[#4B5563]">
               {isGenericChurchLogin
-                ? 'Select your church or sign in with your church email'
+                ? 'Enter your church email and password to open your workspace'
                 : cleanUserName}
             </p>
           </div>
 
-          {/* Offline Access Status Badge */}
-          {!isOfflineWindowExpired && !isPinExhausted ? (
-            offlineDaysRemaining <= 2 ? (
+          {/* Offline Access Status Badge (shown only for in-app PIN/lock screen, not public login) */}
+          {route.type !== 'login' && (
+            !isOfflineWindowExpired && !isPinExhausted ? (
+              offlineDaysRemaining <= 2 ? (
+                <div
+                  className="px-3.5 py-1.5 rounded-[4px] text-[13px] font-ui font-semibold text-amber-900 bg-amber-50 border border-amber-300"
+                  role="status"
+                >
+                  Offline access ends in {offlineDaysRemaining}{' '}
+                  {offlineDaysRemaining === 1 ? 'day' : 'days'}. Connect to sign in again.
+                </div>
+              ) : (
+                <div
+                  className="px-3 py-1 rounded-[4px] text-[13px] font-ui font-semibold text-[#0B6B4A] bg-[#DDF5EA] border border-[#0B6B4A]/20"
+                  role="status"
+                >
+                  Offline access ends in {offlineDaysRemaining} days.
+                </div>
+              )
+            ) : isOfflineWindowExpired ? (
               <div
-                className="px-3.5 py-1.5 rounded-[4px] text-[13px] font-ui font-semibold text-amber-900 bg-amber-50 border border-amber-300"
-                role="status"
+                className="w-full p-3.5 rounded-[8px] bg-amber-50 border border-amber-300 text-[13px] text-amber-950 text-left flex items-start gap-2.5"
+                role="alert"
               >
-                Offline access ends in {offlineDaysRemaining}{' '}
-                {offlineDaysRemaining === 1 ? 'day' : 'days'}. Connect to sign in again.
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Offline window expired.</span> Your offline verification
+                  window has ended. Please connect to the internet and sign in again.
+                </div>
               </div>
-            ) : (
-              <div
-                className="px-3 py-1 rounded-[4px] text-[13px] font-ui font-semibold text-[#0B6B4A] bg-[#DDF5EA] border border-[#0B6B4A]/20"
-                role="status"
-              >
-                Offline access ends in {offlineDaysRemaining} days.
-              </div>
-            )
-          ) : isOfflineWindowExpired ? (
-            <div
-              className="w-full p-3.5 rounded-[8px] bg-amber-50 border border-amber-300 text-[13px] text-amber-950 text-left flex items-start gap-2.5"
-              role="alert"
-            >
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold">Offline window expired.</span> Your offline verification
-                window has ended. Please connect to the internet and sign in again.
-              </div>
-            </div>
-          ) : null}
+            ) : null
+          )}
 
           {/* Reassurance Banner when PIN attempts exhausted */}
           {isPinExhausted && (
@@ -562,8 +559,42 @@ export const LockScreen: React.FC = () => {
             </div>
           )}
 
+          {/* POST-AUTH WORKSPACE PICKER (Only rendered after password verification for multi-church accounts) */}
+          {mode === 'ONLINE' && pendingWorkspaces && pendingWorkspaces.length > 1 && (
+            <div className="w-full space-y-3 text-left bg-[#FFFFFF] p-6 sm:p-7 rounded-[8px] border border-[#DCE3F4] shadow-sm">
+              <div className="pb-3 border-b border-[#DCE3F4]">
+                <h3 className="font-ui font-semibold text-[#101C4D] text-[16px]">
+                  Choose your church workspace
+                </h3>
+                <p className="text-[13px] text-[#4B5563] mt-0.5">
+                  Your account has access to multiple church assemblies. Select one to continue.
+                </p>
+              </div>
+              <div className="space-y-2">
+                {pendingWorkspaces.map((ws) => (
+                  <button
+                    key={ws.churchId}
+                    type="button"
+                    onClick={() =>
+                      completeWorkspaceEntry(ws.churchId, email, ws.churchName, ws.churchSlug)
+                    }
+                    className="w-full p-3.5 rounded-[6px] border border-[#DCE3F4] hover:border-[#2547D0] hover:bg-[#F4F7FF] text-left flex items-center justify-between gap-3 transition-colors"
+                  >
+                    <div>
+                      <div className="font-ui font-semibold text-[15px] text-[#101C4D]">
+                        {ws.churchName}
+                      </div>
+                      <div className="text-[12px] text-[#4B5563]">{ws.role}</div>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-[#2547D0] shrink-0" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* ONLINE SIGN-IN MODE */}
-          {mode === 'ONLINE' && (
+          {mode === 'ONLINE' && !pendingWorkspaces && (
             <form
               onSubmit={handleOnlineSubmit}
               className="w-full space-y-4 text-left bg-[#FFFFFF] p-6 sm:p-7 rounded-[8px] border border-[#DCE3F4] shadow-sm"
@@ -573,7 +604,7 @@ export const LockScreen: React.FC = () => {
                   <Lock className="w-4 h-4 text-[#2547D0]" aria-hidden="true" />
                   <span>Online Sign-In</span>
                 </div>
-                <span className="text-[12px] text-[#4B5563] font-medium">Password + Two-Step</span>
+                <span className="text-[12px] text-[#4B5563] font-medium">Email &amp; Password</span>
               </div>
 
               {onlineError && (
@@ -582,46 +613,6 @@ export const LockScreen: React.FC = () => {
                   role="alert"
                 >
                   {onlineError}
-                </div>
-              )}
-
-              {activeChurches.length > 1 && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="lock-church-select"
-                    className="block font-ui text-[13px] font-semibold text-[#111827]"
-                  >
-                    Church Workspace
-                  </label>
-                  <select
-                    id="lock-church-select"
-                    value={route.type === 'login' && route.slug ? activeChurch.slug : isGenericChurchLogin ? '' : activeChurch.slug}
-                    onChange={(e) => {
-                      const nextSlug = e.target.value;
-                      if (!nextSlug) {
-                        navigate('#/login');
-                        return;
-                      }
-                      const selected = activeChurches.find((c) => c.slug === nextSlug);
-                      if (selected) {
-                        switchChurch(selected.id, selected.name, selected.slug);
-                        if (selected.email) {
-                          setEmail(selected.email);
-                        }
-                        navigate(`#/c/${encodeURIComponent(selected.slug)}`);
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[#111827] text-[15px] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                  >
-                    {isGenericChurchLogin && (
-                      <option value="">All Churches (detect from email or choose below)</option>
-                    )}
-                    {activeChurches.map((c) => (
-                      <option key={c.id} value={c.slug}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               )}
 
@@ -637,6 +628,7 @@ export const LockScreen: React.FC = () => {
                   type="email"
                   required
                   autoComplete="email"
+                  placeholder="name@yourchurch.org"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[#111827] text-[15px] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
@@ -662,26 +654,7 @@ export const LockScreen: React.FC = () => {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="lock-mfa"
-                  className="block font-ui text-[13px] font-semibold text-[#111827]"
-                >
-                  Two-step verification code{' '}
-                  <span className="font-normal text-[#4B5563]">(optional)</span>
-                </label>
-                <input
-                  id="lock-mfa"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="6-digit code (optional — leave blank to skip)"
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[#111827] tabular-nums text-[15px] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                />
-              </div>
-
-              <div className="space-y-2.5 pt-2">
+              <div className="pt-2">
                 <button
                   type="submit"
                   disabled={isSubmittingOnline}
@@ -695,40 +668,32 @@ export const LockScreen: React.FC = () => {
                   )}
                   <span>Sign in online</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handlePasskeySignIn}
-                  disabled={isSubmittingOnline}
-                  className="w-full min-h-[44px] px-4 rounded-[4px] border border-[#DCE3F4] bg-[#F4F7FF] hover:bg-[#E8EEFF] text-[#111827] font-ui text-[14px] font-semibold flex items-center justify-center gap-2 transition-colors duration-150"
-                >
-                  <Fingerprint className="w-4 h-4 text-[#2547D0]" aria-hidden="true" />
-                  <span>Sign in with Passkey / Security Key</span>
-                </button>
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-[#DCE3F4]">
-                <button
-                  type="button"
-                  onClick={() => setIsRoleSwitcherOpen(true)}
-                  className="min-h-[36px] font-ui text-[13px] font-semibold text-[#4B5563] hover:text-[#101C4D] hover:underline"
-                >
-                  Switch user
-                </button>
-
-                {!isPinExhausted && !isOfflineWindowExpired && (
+              {route.type !== 'login' && (
+                <div className="flex items-center justify-between pt-3 border-t border-[#DCE3F4]">
                   <button
                     type="button"
-                    onClick={() => {
-                      setErrorMessage(null);
-                      setMode(hasConfiguredPin() ? 'PIN' : 'CREATE_PIN');
-                    }}
-                    className="min-h-[36px] font-ui text-[13px] font-semibold text-[#2547D0] hover:underline"
+                    onClick={() => setIsRoleSwitcherOpen(true)}
+                    className="min-h-[36px] font-ui text-[13px] font-semibold text-[#4B5563] hover:text-[#101C4D] hover:underline"
                   >
-                    ← Back to PIN unlock
+                    Switch user
                   </button>
-                )}
-              </div>
+
+                  {!isPinExhausted && !isOfflineWindowExpired && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage(null);
+                        setMode(hasConfiguredPin() ? 'PIN' : 'CREATE_PIN');
+                      }}
+                      className="min-h-[36px] font-ui text-[13px] font-semibold text-[#2547D0] hover:underline"
+                    >
+                      ← Back to PIN unlock
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           )}
 

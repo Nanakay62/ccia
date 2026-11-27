@@ -16,12 +16,14 @@ export const NewReceiptPage: React.FC = () => {
 
   const [accountId, setAccountId] = useState(selectedAccountId || 'ca-cash-ghs');
   const [receivedFrom, setReceivedFrom] = useState('');
-  const [receiptDate, setReceiptDate] = useState('2026-10-25');
+  const [receiptDate, setReceiptDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [fundId, setFundId] = useState('fund-gen');
   const [incomeAccountId, setIncomeAccountId] = useState('acct-4010');
   const [amountGhs, setAmountGhs] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('CASH');
-  const [reference, setReference] = useState(`RC-202610-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [reference, setReference] = useState(
+    () => `RC-${new Date().toISOString().slice(0, 7).replace('-', '')}-${Math.floor(1000 + Math.random() * 9000)}`
+  );
   const [narration, setNarration] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 

@@ -22,10 +22,12 @@ import {
   PanelLeft,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
+import { useTenant } from '../context/TenantContext.js';
 import { useLedger } from '../context/LedgerContext.js';
 import { hasPermission } from '@church/domain';
 import { useModalEscape } from '../utils/useModalEscape.js';
 import { defaultChurchSettings } from '../config/churchSettings.js';
+import { DEFAULT_CHURCH_ID } from '../utils/database.js';
 
 export type NavTab =
   | 'dashboard'
@@ -72,8 +74,17 @@ export const Navigation: React.FC<NavigationProps> = ({
   className = '',
 }) => {
   const { currentUser } = useAuth();
+  const { activeChurch } = useTenant();
   const { trialBalance } = useLedger();
   const role = currentUser.role;
+  const sidebarChurchTitle =
+    activeChurch.id === DEFAULT_CHURCH_ID
+      ? activeChurch.shortName || defaultChurchSettings.shortName
+      : activeChurch.name || activeChurch.shortName;
+  const sidebarChurchSub =
+    activeChurch.id === DEFAULT_CHURCH_ID
+      ? currentUser.branchName || defaultChurchSettings.branchName
+      : activeChurch.shortName || currentUser.branchName || 'Church Workspace';
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   useModalEscape(isMobileDrawerOpen, () => setIsMobileDrawerOpen(false));
@@ -310,10 +321,10 @@ export const Navigation: React.FC<NavigationProps> = ({
           {!isCollapsed && (
             <div className="min-w-0 pr-2">
               <span className="font-semibold text-[13px] text-[var(--text-primary)] block truncate">
-                {defaultChurchSettings.shortName}
+                {sidebarChurchTitle}
               </span>
               <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                {defaultChurchSettings.branchName}
+                {sidebarChurchSub}
               </span>
             </div>
           )}
@@ -449,8 +460,12 @@ export const Navigation: React.FC<NavigationProps> = ({
           )}
           {!isCollapsed && (
             <>
-              <div>{defaultChurchSettings.churchName}</div>
-              <div>{defaultChurchSettings.branchName}</div>
+              <div>
+                {activeChurch.id === DEFAULT_CHURCH_ID
+                  ? activeChurch.name || defaultChurchSettings.churchName
+                  : activeChurch.name}
+              </div>
+              <div>{sidebarChurchSub}</div>
               <div>Offline Ledger v1.0</div>
             </>
           )}

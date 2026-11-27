@@ -53,21 +53,21 @@ export interface TodayPanelProps {
 }
 
 export const TodayPanel: React.FC<TodayPanelProps> = ({
-  monthName = 'October 2026',
+  monthName = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
   isMonthOpen = true,
-  closeDeadline = '05 Nov 2026',
+  closeDeadline = formatDate(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 5)),
   onStartCloseChecklist,
   isTreasurer = true,
 
   usdRate = 15.5,
-  rateDate = '24 Oct 2026',
-  rateEnteredBy = 'Kofi Mensah',
+  rateDate = formatDate(new Date()),
+  rateEnteredBy = 'Church Treasurer',
   isRateStale = false,
   onUpdateRate,
 
   isTbBalanced = true,
   tbDifferenceGhs = 0,
-  tbLastCheckedMinutesAgo = 2,
+  tbLastCheckedMinutesAgo = 0,
   onCheckDoctor,
 
   pendingApprovals = [],
@@ -82,30 +82,25 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({
   remittanceAlert = null,
   onNavigateToRemittance,
 
-  upcomingEvents = [
-    { label: 'October Staff Payroll', dateText: '28 Oct 2026' },
-    { label: 'Building Pledge Q4 Target', dateText: '31 Oct 2026' },
-    { label: 'Fiscal Month-End Closing', dateText: '31 Oct 2026' },
-    { label: 'Harvest Thanksgiving Offering', dateText: '15 Nov 2026' },
-  ],
+  upcomingEvents = [],
 
   isCollapsed = false,
   onToggleCollapse,
 
   className = '',
 }) => {
-  // Calculate exchange rate age: 24 Oct to 02 Nov = 9 days (> 7 days is stale)
+  const now = new Date();
   const parsedRateDate = new Date(rateDate);
   const rateAgeDays = !isNaN(parsedRateDate.getTime())
-    ? Math.max(0, Math.floor((new Date('2026-11-02T00:00:00').getTime() - parsedRateDate.getTime()) / (1000 * 60 * 60 * 24)))
-    : 9;
+    ? Math.max(0, Math.floor((now.getTime() - parsedRateDate.getTime()) / (1000 * 60 * 60 * 24)))
+    : 0;
   const isStale = isRateStale || rateAgeDays > 7;
 
   // Process upcoming events: identify past dates as Overdue and sort
   const processedEvents = [...upcomingEvents]
     .map((ev) => {
       const parsed = new Date(ev.dateText);
-      const isOverdue = !isNaN(parsed.getTime()) && parsed < new Date('2026-11-02T00:00:00');
+      const isOverdue = !isNaN(parsed.getTime()) && parsed < now;
       return { ...ev, parsed, isOverdue };
     })
     .sort((a, b) => (a.parsed.getTime() || 0) - (b.parsed.getTime() || 0));
@@ -259,7 +254,9 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[var(--status-green)] shrink-0" />
               <span className="text-[14px] text-[var(--text-primary)]">
-                Balanced. Checked {tbLastCheckedMinutesAgo}m ago
+                {tbLastCheckedMinutesAgo <= 0
+                  ? 'Balanced. Checked just now'
+                  : `Balanced. Checked ${tbLastCheckedMinutesAgo}m ago`}
               </span>
             </div>
           ) : (
@@ -380,28 +377,30 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({
         </div>
       )}
 
-      {/* 7. Upcoming Financial Milestones */}
-      <div className="space-y-1.5">
-        <div className="text-[13px] font-medium text-[var(--text-secondary)]">
-          Upcoming deadlines
-        </div>
+      {/* 7. Upcoming Financial Milestones (Only shown when events exist) */}
+      {processedEvents.length > 0 && (
         <div className="space-y-1.5">
-          {processedEvents.map((ev, idx) => (
-            <div key={idx} className="flex items-baseline justify-between text-[13px]">
-              <span className="text-[var(--text-primary)] truncate pr-2">{ev.label}</span>
-              <span
-                className={`shrink-0 tabular-nums ${
-                  ev.isOverdue
-                    ? 'text-[var(--status-red)] font-medium'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {ev.isOverdue ? `Overdue (${ev.dateText.slice(0, 6)})` : ev.dateText}
-              </span>
-            </div>
-          ))}
+          <div className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Upcoming deadlines
+          </div>
+          <div className="space-y-1.5">
+            {processedEvents.map((ev, idx) => (
+              <div key={idx} className="flex items-baseline justify-between text-[13px]">
+                <span className="text-[var(--text-primary)] truncate pr-2">{ev.label}</span>
+                <span
+                  className={`shrink-0 tabular-nums ${
+                    ev.isOverdue
+                      ? 'text-[var(--status-red)] font-medium'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {ev.isOverdue ? `Overdue (${ev.dateText.slice(0, 6)})` : ev.dateText}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 };

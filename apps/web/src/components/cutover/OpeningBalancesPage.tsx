@@ -89,8 +89,10 @@ export const OpeningBalancesPage: React.FC = () => {
 
   // Commit Approval Modal State
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
-  const [treasurerSigner, setTreasurerSigner] = useState('Kofi Mensah (Treasurer)');
-  const [pastorApprover, setPastorApprover] = useState('Rev. Emmanuel Addo (Senior Pastor / Elder)');
+  const [treasurerSigner, setTreasurerSigner] = useState(
+    () => currentUser.fullName || 'Church Treasurer'
+  );
+  const [pastorApprover, setPastorApprover] = useState('Senior Pastor / Elder');
   const [commitError, setCommitError] = useState<string | null>(null);
 
   useModalEscape(isCommitModalOpen, () => setIsCommitModalOpen(false));

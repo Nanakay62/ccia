@@ -18,6 +18,7 @@ export interface RecentTransactionItem {
 interface RecentTransactionsSectionProps {
   entries: RecentTransactionItem[];
   currency: 'GHS' | 'USD';
+  usdRate?: number;
   onNavigateToLedger: () => void;
   onSelectEntry?: (entryId: string) => void;
 }
@@ -25,6 +26,7 @@ interface RecentTransactionsSectionProps {
 export const RecentTransactionsSection: React.FC<RecentTransactionsSectionProps> = ({
   entries,
   currency,
+  usdRate = 15.5,
   onNavigateToLedger,
   onSelectEntry,
 }) => {
@@ -76,7 +78,7 @@ export const RecentTransactionsSection: React.FC<RecentTransactionsSectionProps>
           </thead>
           <tbody className="divide-y divide-[var(--surface-border-subtle)] text-[13px]">
             {recent10.map((entry) => {
-              const amount = currency === 'GHS' ? entry.amountGhs : entry.amountGhs / 15.5;
+              const amount = currency === 'GHS' ? entry.amountGhs : entry.amountGhs / usdRate;
 
               return (
                 <tr

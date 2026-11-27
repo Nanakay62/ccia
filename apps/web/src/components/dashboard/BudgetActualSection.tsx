@@ -16,12 +16,14 @@ export interface BudgetLineItem {
 interface BudgetActualSectionProps {
   lines: BudgetLineItem[];
   currency: 'GHS' | 'USD';
+  usdRate?: number;
   onNavigateToBudgets?: () => void;
 }
 
 export const BudgetActualSection: React.FC<BudgetActualSectionProps> = ({
   lines,
   currency,
+  usdRate = 15.5,
   onNavigateToBudgets,
 }) => {
   if (!lines || lines.length === 0) {
@@ -74,9 +76,9 @@ export const BudgetActualSection: React.FC<BudgetActualSectionProps> = ({
           </thead>
           <tbody className="divide-y divide-[var(--surface-border-subtle)] text-[13px]">
             {expenseLines.map((line) => {
-              const budgetAmount = currency === 'GHS' ? line.budgetGhs : line.budgetGhs / 15.5;
-              const actualAmount = currency === 'GHS' ? line.actualGhs : line.actualGhs / 15.5;
-              const varianceAmount = currency === 'GHS' ? line.varianceGhs : line.varianceGhs / 15.5;
+              const budgetAmount = currency === 'GHS' ? line.budgetGhs : line.budgetGhs / usdRate;
+              const actualAmount = currency === 'GHS' ? line.actualGhs : line.actualGhs / usdRate;
+              const varianceAmount = currency === 'GHS' ? line.varianceGhs : line.varianceGhs / usdRate;
 
               // Color codes: Normal < 90%, Amber >= 90%, Red >= 100%
               let statusLabel = 'On track';

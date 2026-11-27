@@ -20,6 +20,7 @@ import { OfferingsProvider } from '../src/context/OfferingsContext.js';
 import { ApprovalProvider } from '../src/context/ApprovalContext.js';
 import { LandingPageView } from '../src/components/landing/LandingPageView.js';
 import { App } from '../src/App.js';
+import { isLandingLocation } from '../src/utils/landingRoute.js';
 
 const LandingWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <AuthProvider>
@@ -177,5 +178,60 @@ describe('Public Landing Page Redesign & Security Checks', () => {
     expect(screen.queryByText(/Super Admin Access Required/i)).toBeNull();
     // Should render standard church sign-in screen instead (with no public Super Admin link)
     expect(screen.queryByRole('button', { name: /^Super Admin$/i })).toBeNull();
+  });
+
+  it('routes default root URL, landing paths, and landing anchors to the landing page while preserving app routes', () => {
+    // Default root URL and explicit landing paths
+    expect(isLandingLocation({ pathname: '/', hash: '', search: '' })).toBe(true);
+    expect(isLandingLocation({ pathname: '/landing', hash: '', search: '' })).toBe(true);
+    expect(isLandingLocation({ pathname: '/landing/', hash: '', search: '' })).toBe(true);
+    expect(isLandingLocation({ pathname: '/', hash: '#/landing', search: '' })).toBe(true);
+    expect(isLandingLocation({ pathname: '/', hash: '#', search: '' })).toBe(true);
+    expect(isLandingLocation({ pathname: '/', hash: '#/', search: '' })).toBe(true);
+
+    // Landing section anchors
+    for (const anchor of ['#top', '#main-content', '#how-it-works', '#reports', '#pricing', '#register', '#faq']) {
+      expect(isLandingLocation({ pathname: '/', hash: anchor, search: '' })).toBe(true);
+    }
+
+    // App, login, super-admin, and demo URLs
+    expect(isLandingLocation({ pathname: '/login', hash: '', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/c/calvary-crystal', hash: '', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/super-admin', hash: '', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/', hash: '#/login', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/', hash: '#/c/calvary-crystal', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/', hash: '#/dashboard', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/', hash: '#/reports', search: '' })).toBe(false);
+    expect(isLandingLocation({ pathname: '/', hash: '', search: '?demo=true' })).toBe(false);
+  });
+
+  it('renders eager 2x WebP hero screenshots in generic laptop and phone frames without the legacy glass card', () => {
+    const { container } = render(
+      <LandingWrapper>
+        <LandingPageView onNavigateLogin={() => {}} />
+      </LandingWrapper>
+    );
+
+    expect(container.querySelector('.landing-glass-phone')).toBeNull();
+
+    const laptopImg = container.querySelector(
+      'img[src="/images/landing/hero-dashboard-laptop.webp"]'
+    ) as HTMLImageElement | null;
+    const phoneImg = container.querySelector(
+      'img[src="/images/landing/hero-counting-phone.webp"]'
+    ) as HTMLImageElement | null;
+
+    expect(laptopImg).not.toBeNull();
+    expect(phoneImg).not.toBeNull();
+
+    expect(laptopImg?.getAttribute('loading')).toBe('eager');
+    expect(laptopImg?.getAttribute('width')).toBe('1600');
+    expect(laptopImg?.getAttribute('height')).toBe('878');
+    expect(laptopImg?.getAttribute('alt')).toContain('Demo Assembly');
+
+    expect(phoneImg?.getAttribute('loading')).toBe('eager');
+    expect(phoneImg?.getAttribute('width')).toBe('640');
+    expect(phoneImg?.getAttribute('height')).toBe('1280');
+    expect(phoneImg?.getAttribute('alt')).toContain('Demo Assembly');
   });
 });

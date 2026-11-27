@@ -78,14 +78,37 @@ const AppContent: React.FC = () => {
     announcements,
   } = useTenant();
   const { isDemoMode, requestExitDemoMode, isWizardDismissed, restoreWizard } = useDemo();
-  const { trialBalance, goLiveReadiness } = useLedger();
+  const { trialBalance, goLiveReadiness, periods, activeUsdRate } = useLedger();
   const { triggerSync, isSyncing, isOnline, pendingUploadCount, needsAttentionCount } = useSync();
   const { remittances, remittanceRules } = useTithes();
   const { route, activeTab, navigateToTab, navigate } = useRouter();
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const currentPeriodYm = todayIso.slice(0, 7);
+
+  const activeOpenPeriod =
+    periods.find((p) => p.status === 'OPEN' && !p.isAdjustmentPeriod) ||
+    periods.find((p) => p.startDate.startsWith(currentPeriodYm)) ||
+    null;
+
+  const periodBaseDate = activeOpenPeriod
+    ? new Date(`${activeOpenPeriod.startDate}T00:00:00`)
+    : new Date();
+  const todayMonthName = periodBaseDate.toLocaleDateString('en-GB', {
+    month: 'long',
+    year: 'numeric',
+  });
+  const closeDeadlineDate = new Date(
+    periodBaseDate.getFullYear(),
+    periodBaseDate.getMonth() + 1,
+    5
+  );
+  const todayCloseDeadline = formatDate(closeDeadlineDate);
+  const isTodayMonthOpen = activeOpenPeriod ? activeOpenPeriod.status === 'OPEN' : true;
+
   // Active or overdue remittance alert for Today panel (Section 2.4)
   const pendingRemittance = remittances.find(
-    (r) => r.balanceOutstanding > 0n && (r.status === 'OVERDUE' || r.status === 'ACCRUED' || r.period === '2026-10')
+    (r) => r.balanceOutstanding > 0n && (r.status === 'OVERDUE' || r.status === 'ACCRUED' || r.period === currentPeriodYm)
   );
 
   const remittanceAlert = pendingRemittance
@@ -93,7 +116,7 @@ const AppContent: React.FC = () => {
         period: pendingRemittance.period,
         amountGhs: Number(pendingRemittance.balanceOutstanding) / 100,
         dueDate: formatDate(pendingRemittance.dueDate),
-        isOverdue: pendingRemittance.status === 'OVERDUE' || pendingRemittance.dueDate < '2026-11-02',
+        isOverdue: pendingRemittance.status === 'OVERDUE' || pendingRemittance.dueDate < todayIso,
         payee: pendingRemittance.ruleName || remittanceRules[0]?.payeeName || 'District Office',
       }
     : null;
@@ -485,19 +508,19 @@ const AppContent: React.FC = () => {
             >
               <div className="sticky top-[73px]">
                 <TodayPanel
-                  monthName="October 2026"
-                  isMonthOpen={true}
-                  closeDeadline="5 Nov 2026"
+                  monthName={todayMonthName}
+                  isMonthOpen={isTodayMonthOpen}
+                  closeDeadline={todayCloseDeadline}
                   isTreasurer={currentUser.role === 'Treasurer'}
                   onStartCloseChecklist={() => navigateToTab('settings')}
-                  usdRate={15.5}
-                  rateDate="24 Oct 2026"
-                  rateEnteredBy="Kofi Mensah"
+                  usdRate={activeUsdRate.rate}
+                  rateDate={formatDate(activeUsdRate.rateDate)}
+                  rateEnteredBy={activeUsdRate.enteredBy}
                   isRateStale={false}
                   onUpdateRate={() => navigateToTab('settings')}
                   isTbBalanced={trialBalance.isBalanced}
                   tbDifferenceGhs={Number(trialBalance.differenceGhs) / 100}
-                  tbLastCheckedMinutesAgo={2}
+                  tbLastCheckedMinutesAgo={0}
                   onCheckDoctor={() => navigateToTab('doctor')}
                   syncStatusText={
                     needsAttentionCount > 0
@@ -519,6 +542,7 @@ const AppContent: React.FC = () => {
                   isSyncing={isSyncing}
                   remittanceAlert={remittanceAlert}
                   onNavigateToRemittance={() => navigateToTab('tithes')}
+                  upcomingEvents={[]}
                   isCollapsed={isTodayCollapsed}
                   onToggleCollapse={toggleTodayCollapse}
                 />
@@ -551,17 +575,17 @@ const AppContent: React.FC = () => {
               </div>
 
               <TodayPanel
-                monthName="October 2026"
-                isMonthOpen={true}
-                closeDeadline="5 Nov 2026"
+                monthName={todayMonthName}
+                isMonthOpen={isTodayMonthOpen}
+                closeDeadline={todayCloseDeadline}
                 isTreasurer={currentUser.role === 'Treasurer'}
                 onStartCloseChecklist={() => {
                   navigateToTab('settings');
                   setIsTodaySlideOverOpen(false);
                 }}
-                usdRate={15.5}
-                rateDate="24 Oct 2026"
-                rateEnteredBy="Kofi Mensah"
+                usdRate={activeUsdRate.rate}
+                rateDate={formatDate(activeUsdRate.rateDate)}
+                rateEnteredBy={activeUsdRate.enteredBy}
                 isRateStale={false}
                 onUpdateRate={() => {
                   navigateToTab('settings');
@@ -569,7 +593,7 @@ const AppContent: React.FC = () => {
                 }}
                 isTbBalanced={trialBalance.isBalanced}
                 tbDifferenceGhs={Number(trialBalance.differenceGhs) / 100}
-                tbLastCheckedMinutesAgo={2}
+                tbLastCheckedMinutesAgo={0}
                 onCheckDoctor={() => {
                   navigateToTab('doctor');
                   setIsTodaySlideOverOpen(false);
@@ -595,6 +619,7 @@ const AppContent: React.FC = () => {
                   navigateToTab('tithes');
                   setIsTodaySlideOverOpen(false);
                 }}
+                upcomingEvents={[]}
               />
             </div>
           </div>

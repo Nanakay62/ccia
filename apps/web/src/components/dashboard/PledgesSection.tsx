@@ -14,12 +14,14 @@ export interface CampaignPledgeItem {
 interface PledgesSectionProps {
   campaigns: CampaignPledgeItem[];
   currency: 'GHS' | 'USD';
+  usdRate?: number;
   onNavigateToGiving?: () => void;
 }
 
 export const PledgesSection: React.FC<PledgesSectionProps> = ({
   campaigns,
   currency,
+  usdRate = 15.5,
   onNavigateToGiving,
 }) => {
   if (!campaigns || campaigns.length === 0) {
@@ -69,9 +71,9 @@ export const PledgesSection: React.FC<PledgesSectionProps> = ({
           </thead>
           <tbody className="divide-y divide-[var(--surface-border-subtle)] text-[13px]">
             {campaigns.map((c) => {
-              const pledged = currency === 'GHS' ? c.totalPledgedGhs : c.totalPledgedGhs / 15.5;
-              const fulfilled = currency === 'GHS' ? c.totalFulfilledGhs : c.totalFulfilledGhs / 15.5;
-              const outstanding = currency === 'GHS' ? c.totalOutstandingGhs : c.totalOutstandingGhs / 15.5;
+              const pledged = currency === 'GHS' ? c.totalPledgedGhs : c.totalPledgedGhs / usdRate;
+              const fulfilled = currency === 'GHS' ? c.totalFulfilledGhs : c.totalFulfilledGhs / usdRate;
+              const outstanding = currency === 'GHS' ? c.totalOutstandingGhs : c.totalOutstandingGhs / usdRate;
 
               return (
                 <tr key={c.campaignName} className="hover:bg-[var(--surface-subtle)] transition">

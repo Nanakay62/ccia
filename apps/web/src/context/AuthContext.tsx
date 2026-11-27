@@ -376,13 +376,40 @@ interface AuthContextType {
   signInOnlineWithMfa: (params: {
     email: string;
     password: string;
-    mfaTokenOrRecovery: string;
-  }) => Promise<{ success: boolean; error?: string; authenticatedChurchId?: string }> | { success: boolean; error?: string; authenticatedChurchId?: string };
+    mfaTokenOrRecovery?: string;
+  }) =>
+    | Promise<{
+        success: boolean;
+        error?: string;
+        authenticatedChurchId?: string;
+        authenticatedChurchSlug?: string;
+        authenticatedChurchName?: string;
+        matchedChurches?: Array<{
+          churchId: string;
+          churchSlug: string;
+          churchName: string;
+          role: Role;
+        }>;
+      }>
+    | {
+        success: boolean;
+        error?: string;
+        authenticatedChurchId?: string;
+        authenticatedChurchSlug?: string;
+        authenticatedChurchName?: string;
+        matchedChurches?: Array<{
+          churchId: string;
+          churchSlug: string;
+          churchName: string;
+          role: Role;
+        }>;
+      };
   signUpOnline?: (params: {
     email: string;
     password: string;
     fullName: string;
     role: Role;
+    churchId?: string;
   }) => Promise<{ success: boolean; error?: string }>;
   triggerReAuth: (actionType: ReAuthActionType, onSuccess: () => void) => void;
   verifyReAuthCredential: (credential: string) => boolean;
@@ -798,8 +825,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (params: {
       email: string;
       password: string;
-      mfaTokenOrRecovery: string;
-    }): Promise<{ success: boolean; error?: string; authenticatedChurchId?: string }> => {
+      mfaTokenOrRecovery?: string;
+    }): Promise<{
+      success: boolean;
+      error?: string;
+      authenticatedChurchId?: string;
+      authenticatedChurchSlug?: string;
+      authenticatedChurchName?: string;
+      matchedChurches?: Array<{
+        churchId: string;
+        churchSlug: string;
+        churchName: string;
+        role: Role;
+      }>;
+    }> => {
       const cleanEmail = params.email.trim().toLowerCase();
       const matchedSampleUser = Object.values(SAMPLE_USERS).find(
         (u) => u.email.toLowerCase() === cleanEmail
@@ -815,18 +854,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role?: string;
         team?: string;
       }
-      let matchedTrialAccount: StoredTrialAccount | undefined;
+      const matchedTrialAccounts: StoredTrialAccount[] = [];
       try {
         const rawTrials = localStorage.getItem('church_trial_accounts_v1');
         if (rawTrials) {
           const parsedTrials = JSON.parse(rawTrials) as StoredTrialAccount[];
-          const scopedChurchId = currentUser.churchId || currentUser.branchId;
-          matchedTrialAccount =
-            parsedTrials.find(
-              (t) => t.email?.toLowerCase() === cleanEmail && t.churchId === scopedChurchId
-            ) || parsedTrials.find((t) => t.email?.toLowerCase() === cleanEmail);
+          for (const t of parsedTrials) {
+            if (t.email?.toLowerCase() === cleanEmail) {
+              matchedTrialAccounts.push(t);
+            }
+          }
         }
-        if (!matchedTrialAccount && !matchedSampleUser) {
+        if (!matchedSampleUser) {
           interface StoredPlatformChurch {
             id: string;
             slug: string;
@@ -835,10 +874,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             primaryContactEmail?: string;
             primaryContactName?: string;
           }
-          const rawChurches = localStorage.getItem('church_platform_churches_v1');
+          const rawChurches = localStorage.getItem('church_saas_churches_v1');
           const fallbackChurches: StoredPlatformChurch[] = [
             {
-              id: '00000000-0000-0000-0000-000000000002',
+              id: '00000000-0000-0000-0000-000000000010',
               slug: 'grace-hq',
               name: 'Grace Assembly International (HQ)',
               email: 'hq@graceassembly.org',
@@ -846,7 +885,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               primaryContactName: 'Rev. Emmanuel Addo',
             },
             {
-              id: '00000000-0000-0000-0000-000000000003',
+              id: '00000000-0000-0000-0000-000000000002',
               slug: 'grace-legon',
               name: 'Grace Assembly — Legon Branch',
               email: 'legon@graceassembly.org',
@@ -854,7 +893,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               primaryContactName: 'Akosua Osei',
             },
             {
-              id: '00000000-0000-0000-0000-000000000004',
+              id: '00000000-0000-0000-0000-000000000003',
               slug: 'maranatha-tema',
               name: 'Maranatha Chapel Tema (Expired License)',
               email: 'accounts@maranathatema.org',
@@ -865,41 +904,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const parsedChurches = rawChurches
             ? (JSON.parse(rawChurches) as StoredPlatformChurch[])
             : fallbackChurches;
+
           const byEmailChurch = parsedChurches.find(
             (c) =>
               c.email?.toLowerCase() === cleanEmail ||
               c.primaryContactEmail?.toLowerCase() === cleanEmail
           );
-          if (byEmailChurch) {
-            matchedTrialAccount = {
+          if (
+            byEmailChurch &&
+            !matchedTrialAccounts.some((t) => t.churchId === byEmailChurch.id)
+          ) {
+            matchedTrialAccounts.push({
               churchId: byEmailChurch.id,
               churchSlug: byEmailChurch.slug,
               churchName: byEmailChurch.name,
               fullName: byEmailChurch.primaryContactName,
               email: cleanEmail,
               role: 'Treasurer',
-            };
-          } else {
-            const rawOfficers = localStorage.getItem('church_saas_officers_v2');
-            if (rawOfficers) {
-              const officerMap = JSON.parse(rawOfficers) as Record<
-                string,
-                Array<{ id: string; fullName: string; email: string; role: string; isActive?: boolean }>
-              >;
-              for (const [cId, offList] of Object.entries(officerMap)) {
-                const foundOff = offList.find((o) => o.email?.toLowerCase() === cleanEmail);
-                if (foundOff) {
-                  const foundChurch = parsedChurches.find((c) => c.id === cId);
-                  matchedTrialAccount = {
-                    churchId: cId,
-                    churchSlug: foundChurch?.slug || '',
-                    churchName: foundChurch?.name || 'Church Workspace',
-                    fullName: foundOff.fullName,
-                    email: cleanEmail,
-                    role: foundOff.role,
-                  };
-                  break;
-                }
+            });
+          }
+
+          const rawOfficers = localStorage.getItem('church_saas_officers_v2');
+          if (rawOfficers) {
+            const officerMap = JSON.parse(rawOfficers) as Record<
+              string,
+              Array<{ id: string; fullName: string; email: string; role: string; isActive?: boolean }>
+            >;
+            for (const [cId, offList] of Object.entries(officerMap)) {
+              const foundOff = offList.find(
+                (o) => o.email?.toLowerCase() === cleanEmail && o.isActive !== false
+              );
+              if (foundOff && !matchedTrialAccounts.some((t) => t.churchId === cId)) {
+                const foundChurch = parsedChurches.find((c) => c.id === cId);
+                matchedTrialAccounts.push({
+                  churchId: cId,
+                  churchSlug: foundChurch?.slug || '',
+                  churchName: foundChurch?.name || 'Church Workspace',
+                  fullName: foundOff.fullName,
+                  email: cleanEmail,
+                  role: foundOff.role,
+                });
               }
             }
           }
@@ -935,10 +979,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Allow sample accounts or locally provisioned trial accounts in demo/dev/test mode or when offline
             const allowFallback =
               isNetworkError ||
-              Boolean(matchedTrialAccount) ||
+              matchedTrialAccounts.length > 0 ||
               (isTestOrDemo() && (Boolean(matchedSampleUser) || params.password.trim() === '1234'));
             if (!allowFallback) {
-              return { success: false, error: error.message };
+              return { success: false, error: 'Invalid email or password.' };
             }
             console.warn('[Auth] Supabase sign-in failed for local/trial account, using local fallback:', error.message);
           } else if (data.user) {
@@ -948,17 +992,74 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               .eq('id', data.user.id)
               .maybeSingle();
 
+            let resolvedChurchId =
+              (profile?.church_id as string | undefined) ||
+              (profile?.branch_id as string | undefined) ||
+              (data.user.user_metadata?.church_id as string | undefined) ||
+              DEFAULT_CHURCH_ID;
+            let resolvedChurchSlug: string | undefined;
+            let resolvedChurchName: string | undefined;
+            let cloudMatchedChurches:
+              | Array<{ churchId: string; churchSlug: string; churchName: string; role: Role }>
+              | undefined;
+
+            try {
+              const { data: membershipRows } = await client
+                .from('church_memberships')
+                .select('church_id, role, churches(id, name, slug)')
+                .eq('user_id', data.user.id)
+                .eq('is_active', true);
+
+              if (Array.isArray(membershipRows) && membershipRows.length > 0) {
+                const mapped = membershipRows
+                  .map((m: any) => ({
+                    churchId: m.church_id as string,
+                    churchSlug: (m.churches?.slug as string) || '',
+                    churchName: (m.churches?.name as string) || 'Church Workspace',
+                    role: ((profile?.role as Role) || 'Treasurer') as Role,
+                  }))
+                  .filter((m) => Boolean(m.churchId));
+
+                if (mapped.length > 0) {
+                  resolvedChurchId = mapped[0]!.churchId;
+                  resolvedChurchSlug = mapped[0]!.churchSlug || undefined;
+                  resolvedChurchName = mapped[0]!.churchName || undefined;
+                  if (mapped.length > 1) {
+                    cloudMatchedChurches = mapped;
+                  }
+                }
+              }
+
+              if (!resolvedChurchName && resolvedChurchId) {
+                const { data: churchRow } = await client
+                  .from('churches')
+                  .select('id, name, slug')
+                  .eq('id', resolvedChurchId)
+                  .maybeSingle();
+                if (churchRow) {
+                  resolvedChurchSlug = churchRow.slug || resolvedChurchSlug;
+                  resolvedChurchName = churchRow.name || resolvedChurchName;
+                }
+              }
+            } catch {
+              // Optional multi-tenant tables may not exist in older schemas or test mocks
+            }
+
             if (profile) {
               const liveUser: UserSession = {
                 id: profile.id,
                 fullName: profile.full_name,
                 email: profile.email || data.user.email || '',
                 role: profile.role as Role,
-                branchId: profile.branch_id || '00000000-0000-0000-0000-000000000001',
-                branchName: defaultChurchSettings.branchName,
+                branchId: resolvedChurchId,
+                churchId: resolvedChurchId,
+                churchSlug: resolvedChurchSlug,
+                branchName: resolvedChurchName || defaultChurchSettings.branchName,
+                isSuperAdmin: Boolean(profile.is_super_admin),
                 deviceId: 'DEV-CLOUD-01',
                 devicePrefix: 'CL-01',
               };
+              setActiveTenantNamespace(resolvedChurchId);
               setCurrentUser(liveUser);
             }
 
@@ -967,10 +1068,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setLoginFailuresCount(0);
             const nowIso = new Date().toISOString();
             setLastOnlineVerifiedAt(nowIso);
-            saveToStore('auth_last_online_verified', false, nowIso);
-            saveToStore('auth_failed_pin_attempts', false, 0);
-            saveToStore('auth_login_failures_count', false, 0);
-            return { success: true };
+            saveToStore('auth_last_online_verified', false, nowIso, resolvedChurchId);
+            saveToStore('auth_failed_pin_attempts', false, 0, resolvedChurchId);
+            saveToStore('auth_login_failures_count', false, 0, resolvedChurchId);
+            return {
+              success: true,
+              authenticatedChurchId: profile?.is_super_admin ? undefined : resolvedChurchId,
+              authenticatedChurchSlug: resolvedChurchSlug,
+              authenticatedChurchName: resolvedChurchName,
+              matchedChurches: cloudMatchedChurches,
+            };
           }
         } catch (cloudErr) {
           console.warn('[Auth] Supabase cloud sign-in threw exception, falling back to local credentials:', cloudErr);
@@ -988,72 +1095,88 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const cleanPass = params.password.trim();
-      const cleanMfa = params.mfaTokenOrRecovery.trim();
-      const targetUser = matchedSampleUser ?? currentUser;
+      const scopedChurchId = currentUser.churchId || currentUser.branchId;
 
-      if (matchedTrialAccount) {
-        const expectedPass = (matchedTrialAccount.password || '').trim();
-        const isTrialPasswordOk = expectedPass
-          ? cleanPass === expectedPass
-          : isTestOrDemo() && (cleanPass === '1234' || cleanPass.length >= 4);
+      if (matchedTrialAccounts.length > 0) {
+        const isTrialPasswordMatch = (account: StoredTrialAccount) => {
+          const expectedPass = (account.password || '').trim();
+          return expectedPass
+            ? cleanPass === expectedPass
+            : isTestOrDemo() && (cleanPass === '1234' || cleanPass.length >= 4);
+        };
 
-        if (!isTrialPasswordOk) {
+        const validMatches = matchedTrialAccounts.filter(isTrialPasswordMatch);
+
+        if (validMatches.length === 0) {
           return {
             success: false,
-            error: 'Incorrect password for this trial church account.',
+            error: 'Invalid email or password.',
           };
         }
 
-        const trialRole = (matchedTrialAccount.role as Role) || 'Treasurer';
+        const primaryMatch =
+          validMatches.find((m) => m.churchId === scopedChurchId) || validMatches[0]!;
+
+        const trialRole = (primaryMatch.role as Role) || 'Treasurer';
         const trialSession: UserSession = {
-          id: `trial-admin-${matchedTrialAccount.churchId}-${matchedTrialAccount.email}`,
-          fullName: matchedTrialAccount.fullName
-            ? `${matchedTrialAccount.fullName} (${trialRole})`
-            : `${matchedTrialAccount.churchName} Admin`,
-          email: matchedTrialAccount.email,
+          id: `trial-admin-${primaryMatch.churchId}-${primaryMatch.email}`,
+          fullName: primaryMatch.fullName
+            ? `${primaryMatch.fullName} (${trialRole})`
+            : `${primaryMatch.churchName} Admin`,
+          email: primaryMatch.email,
           role: trialRole,
-          branchId: matchedTrialAccount.churchId,
-          churchId: matchedTrialAccount.churchId,
-          churchSlug: matchedTrialAccount.churchSlug,
-          branchName: matchedTrialAccount.churchName,
+          branchId: primaryMatch.churchId,
+          churchId: primaryMatch.churchId,
+          churchSlug: primaryMatch.churchSlug,
+          branchName: primaryMatch.churchName,
           deviceId: 'DEV-TRIAL-01',
           devicePrefix: 'TR-01',
         };
-        setActiveTenantNamespace(matchedTrialAccount.churchId);
+        setActiveTenantNamespace(primaryMatch.churchId);
         setCurrentUser(trialSession);
         setIsLocked(false);
         setFailedPinAttempts(0);
         setLoginFailuresCount(0);
         const nowIso = new Date().toISOString();
         setLastOnlineVerifiedAt(nowIso);
-        saveToStore('auth_last_online_verified', false, nowIso, matchedTrialAccount.churchId);
-        saveToStore('auth_failed_pin_attempts', false, 0, matchedTrialAccount.churchId);
-        saveToStore('auth_login_failures_count', false, 0, matchedTrialAccount.churchId);
-        return { success: true, authenticatedChurchId: matchedTrialAccount.churchId };
+        saveToStore('auth_last_online_verified', false, nowIso, primaryMatch.churchId);
+        saveToStore('auth_failed_pin_attempts', false, 0, primaryMatch.churchId);
+        saveToStore('auth_login_failures_count', false, 0, primaryMatch.churchId);
+
+        const matchedChurches =
+          validMatches.length > 1
+            ? validMatches.map((m) => ({
+                churchId: m.churchId,
+                churchSlug: m.churchSlug,
+                churchName: m.churchName,
+                role: (m.role as Role) || 'Treasurer',
+              }))
+            : undefined;
+
+        return {
+          success: true,
+          authenticatedChurchId: primaryMatch.churchId,
+          authenticatedChurchSlug: primaryMatch.churchSlug,
+          authenticatedChurchName: primaryMatch.churchName,
+          matchedChurches,
+        };
       }
 
-      // Check password: require Super Admin testing password, configured demo/test bypass, or trial account; never allow arbitrary password in live mode
+      // Check password: require Super Admin testing password or configured demo/test credentials; never allow arbitrary password in live mode
       const isSuperAdminTestingMatch =
         matchedSampleUser?.id === 'user-0009-superadmin' &&
         (cleanPass === SUPER_ADMIN_TESTING_CREDENTIALS.password || (isTestOrDemo() && cleanPass === '1234'));
       const isPasswordOk = isSuperAdminTestingMatch || (isTestOrDemo()
         ? cleanPass === '1234' || cleanPass.length >= 6
         : false);
-      // Check 2FA: require valid TOTP or recovery code whenever enrolled (BUG-03)
-      const userMfa = userMfaRecords[targetUser.id];
-      let isMfaOk = false;
-      if (!userMfa?.isEnrolled || userMfa.factorType === 'PASSKEY') {
-        isMfaOk = true;
-      } else if (userMfa.secretBase32 && verifyTotpCode({ token: cleanMfa, secretBase32: userMfa.secretBase32 })) {
-        isMfaOk = true;
-      } else if (isTestOrDemo() && (!cleanMfa || cleanMfa === '123456' || cleanMfa.length === 9)) {
-        isMfaOk = true;
-      }
 
-      if (isPasswordOk && isMfaOk) {
+      if (isPasswordOk) {
         if (matchedSampleUser && matchedSampleUser.id !== currentUser.id) {
           setCurrentUser(matchedSampleUser);
         }
+        const resolvedSampleChurchId =
+          matchedSampleUser?.churchId || matchedSampleUser?.branchId || DEFAULT_CHURCH_ID;
+        setActiveTenantNamespace(resolvedSampleChurchId);
         setIsLocked(false);
         setFailedPinAttempts(0);
         setLoginFailuresCount(0);
@@ -1062,7 +1185,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         saveToStore('auth_last_online_verified', false, nowIso);
         saveToStore('auth_failed_pin_attempts', false, 0);
         saveToStore('auth_login_failures_count', false, 0);
-        return { success: true };
+        return {
+          success: true,
+          authenticatedChurchId: matchedSampleUser?.isSuperAdmin ? undefined : resolvedSampleChurchId,
+          authenticatedChurchSlug: matchedSampleUser?.isSuperAdmin ? undefined : matchedSampleUser?.churchSlug,
+          authenticatedChurchName: matchedSampleUser?.isSuperAdmin ? undefined : matchedSampleUser?.branchName,
+        };
       }
 
       const nextFailures = loginFailuresCount + 1;
@@ -1080,10 +1208,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return {
         success: false,
-        error: `Invalid credentials or two-step code. ${nextThrottle.remainingUntilLockout} attempts remaining before account lockout.`,
+        error: `Invalid email or password. ${nextThrottle.remainingUntilLockout} attempts remaining before account lockout.`,
       };
     },
-    [isCloudAuthReady, loginFailuresCount, authPolicyConfig, userMfaRecords, currentUser.id]
+    [isCloudAuthReady, loginFailuresCount, authPolicyConfig, currentUser.id, currentUser.churchId, currentUser.branchId]
   );
 
   const signUpOnline = useCallback(
@@ -1092,6 +1220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string;
       fullName: string;
       role: Role;
+      churchId?: string;
     }): Promise<{ success: boolean; error?: string }> => {
       const client = getSupabaseClient();
       if (!client || !isCloudAuthReady) {
@@ -1106,6 +1235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             data: {
               full_name: params.fullName.trim(),
               role: params.role,
+              ...(params.churchId ? { church_id: params.churchId } : {}),
             },
           },
         });

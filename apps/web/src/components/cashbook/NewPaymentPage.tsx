@@ -16,7 +16,7 @@ export const NewPaymentPage: React.FC = () => {
 
   const [accountId, setAccountId] = useState(selectedAccountId || 'ca-bank-ghs');
   const [paidTo, setPaidTo] = useState('');
-  const [paymentDate, setPaymentDate] = useState('2026-10-28');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [linkedVoucher, setLinkedVoucher] = useState('PV-0014');
   const [isVoucherExempt, setIsVoucherExempt] = useState(false);
   const [voucherExemptReason, setVoucherExemptReason] = useState('');

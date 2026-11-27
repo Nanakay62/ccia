@@ -56,7 +56,7 @@ export const ParallelRunPage: React.FC = () => {
   // Sign-off modal state
   const [isSignOffModalOpen, setIsSignOffModalOpen] = useState(false);
   const [treasurerSigner, setTreasurerSigner] = useState(
-    currentUser.fullName || 'Kofi Mensah (Treasurer)'
+    currentUser.fullName || 'Church Treasurer'
   );
 
   useModalEscape(isSignOffModalOpen, () => setIsSignOffModalOpen(false));

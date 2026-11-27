@@ -39,6 +39,7 @@ import { ToastContext } from '../../context/ToastContext.js';
 import { useApprovals } from '../../context/ApprovalContext.js';
 import { useSecurityEvents } from '../../context/SecurityEventsContext.js';
 import { defaultChurchSettings, formatDate } from '../../config/churchSettings.js';
+import { isDefaultTenant, loadFromStore, saveToStore } from '../../utils/database.js';
 import {
   getMonthName,
   canApproveMfaReset,
@@ -137,6 +138,8 @@ export const SettingsView: React.FC = () => {
     funds,
     periods,
     exchangeRates,
+    activeUsdRate,
+    updateExchangeRate,
     entries,
     currentYearPeriods,
     selectedFinancialYear,
@@ -421,8 +424,8 @@ export const SettingsView: React.FC = () => {
         bundleToTest = JSON.parse(text);
       } else {
         bundleToTest = await createEncryptedBackup({
-          branchId: '00000000-0000-0000-0000-000000000001',
-          branchName: 'Calvary Crystal Assembly',
+          branchId: activeChurch.id,
+          branchName: activeChurch.name,
           exportedBy: `${currentUser.fullName} (${currentUser.role})`,
           passphrase: sandboxPassphrase,
           accounts,
@@ -446,55 +449,80 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // Tab 3: Audit Log state
-  const [auditEntries] = useState([
-    {
-      id: 'aud-101',
-      timestamp: '02 Nov 2026, 14:10',
-      user: 'Kofi Mensah',
-      role: 'Treasurer',
-      action: 'Kofi Mensah approved REQ-0014 for sound equipment cable replacement',
-      record: 'REQ-0014',
-      device: 'DEV-TR-01',
-    },
-    {
-      id: 'aud-102',
-      timestamp: '02 Nov 2026, 13:45',
-      user: 'Akosua Osei',
-      role: 'Finance Secretary',
-      action: 'Akosua Osei certified Statement of Income and Expenditure (REP-INC-20261031)',
-      record: 'REP-INC-20261031',
-      device: 'DEV-FS-01',
-    },
-    {
-      id: 'aud-103',
-      timestamp: '02 Nov 2026, 11:20',
-      user: 'Kofi Mensah',
-      role: 'Treasurer',
-      action: 'Kofi Mensah processed Staff Payroll for October 2026 (Gross GHS 11,900.00)',
-      record: 'PAY-202610',
-      device: 'DEV-TR-01',
-    },
-    {
-      id: 'aud-104',
-      timestamp: '01 Nov 2026, 12:30',
-      user: 'Kwame Boateng',
-      role: 'Counter',
-      action: 'Kwame Boateng and Abena Poku completed dual counting for CS-CNT-D01-000042',
-      record: 'CS-CNT-D01-000042',
-      device: 'DEV-CS-01',
-    },
-    {
-      id: 'aud-105',
-      timestamp: '31 Oct 2026, 20:00',
-      user: 'Kofi Mensah',
-      role: 'Treasurer',
-      action: 'Kofi Mensah ran pre-closing Trial Balance Integrity Check (10/10 tests passed)',
-      record: 'DOC-RUN-008',
-      device: 'DEV-TR-01',
-    },
-  ]);
+  // Tab 3: Audit Log state (only seed demo/reference audit entries for demo mode or default tenant)
+  const SEEDED_AUDIT_ENTRIES = useMemo(
+    () => [
+      {
+        id: 'aud-101',
+        timestamp: '02 Nov 2026, 14:10',
+        user: 'Kofi Mensah',
+        role: 'Treasurer',
+        action: 'Kofi Mensah approved REQ-0014 for sound equipment cable replacement',
+        record: 'REQ-0014',
+        device: 'DEV-TR-01',
+      },
+      {
+        id: 'aud-102',
+        timestamp: '02 Nov 2026, 13:45',
+        user: 'Akosua Osei',
+        role: 'Finance Secretary',
+        action: 'Akosua Osei certified Statement of Income and Expenditure (REP-INC-20261031)',
+        record: 'REP-INC-20261031',
+        device: 'DEV-FS-01',
+      },
+      {
+        id: 'aud-103',
+        timestamp: '02 Nov 2026, 11:20',
+        user: 'Kofi Mensah',
+        role: 'Treasurer',
+        action: 'Kofi Mensah processed Staff Payroll for October 2026 (Gross GHS 11,900.00)',
+        record: 'PAY-202610',
+        device: 'DEV-TR-01',
+      },
+      {
+        id: 'aud-104',
+        timestamp: '01 Nov 2026, 12:30',
+        user: 'Kwame Boateng',
+        role: 'Counter',
+        action: 'Kwame Boateng and Abena Poku completed dual counting for CS-CNT-D01-000042',
+        record: 'CS-CNT-D01-000042',
+        device: 'DEV-CS-01',
+      },
+      {
+        id: 'aud-105',
+        timestamp: '31 Oct 2026, 20:00',
+        user: 'Kofi Mensah',
+        role: 'Treasurer',
+        action: 'Kofi Mensah ran pre-closing Trial Balance Integrity Check (10/10 tests passed)',
+        record: 'DOC-RUN-008',
+        device: 'DEV-TR-01',
+      },
+    ],
+    []
+  );
+  const auditEntries = useMemo(
+    () => (isDemoMode || isDefaultTenant(activeChurch.id) ? SEEDED_AUDIT_ENTRIES : []),
+    [isDemoMode, activeChurch.id, SEEDED_AUDIT_ENTRIES]
+  );
+  const auditUsers = useMemo(
+    () => Array.from(new Set(auditEntries.map((a) => `${a.user}|${a.role}`))),
+    [auditEntries]
+  );
   const [auditFilterUser, setAuditFilterUser] = useState('ALL');
+
+  // Tab 4: Backup & Restore state (Section 5.3)
+  interface BackupHistoryItem {
+    timestamp: string;
+    by: string;
+  }
+  const [backupHistory, setBackupHistory] = useState<BackupHistoryItem[]>(() =>
+    loadFromStore<BackupHistoryItem[]>('backup_history_v1', isDemoMode, [], activeChurch.id)
+  );
+  React.useEffect(() => {
+    setBackupHistory(
+      loadFromStore<BackupHistoryItem[]>('backup_history_v1', isDemoMode, [], activeChurch.id)
+    );
+  }, [isDemoMode, activeChurch.id]);
 
   // Tab 4: Backup & Restore state (Section 5.3)
   const [backupPassphrase, setBackupPassphrase] = useState('');
@@ -535,7 +563,16 @@ export const SettingsView: React.FC = () => {
   });
 
   // Tab 7: Exchange Rate update state
-  const [newExchangeRate, setNewExchangeRate] = useState('15.5000');
+  const [newExchangeRate, setNewExchangeRate] = useState(activeUsdRate.rateStr);
+  React.useEffect(() => {
+    setNewExchangeRate(activeUsdRate.rateStr);
+  }, [activeUsdRate.rateStr]);
+
+  const rateAgeDays = useMemo(() => {
+    const parsed = new Date(activeUsdRate.rateDate);
+    if (isNaN(parsed.getTime())) return 0;
+    return Math.max(0, Math.floor((Date.now() - parsed.getTime()) / (1000 * 60 * 60 * 24)));
+  }, [activeUsdRate.rateDate]);
 
   // Check user authority
   const isTreasurer = currentUser.role === 'Treasurer' || currentUser.role === 'Admin';
@@ -753,6 +790,7 @@ export const SettingsView: React.FC = () => {
           password: inviteTempPassword.trim(),
           fullName: inviteFullName.trim(),
           role: inviteRole,
+          churchId: activeChurch.id,
         });
 
         if (!res.success && res.error && !res.error.includes('Supabase is not configured')) {
@@ -850,6 +888,16 @@ export const SettingsView: React.FC = () => {
           performedBy: currentUser.fullName,
         },
         deviceId: currentUser.deviceId || 'DEV-01',
+      });
+
+      const newEntry: BackupHistoryItem = {
+        timestamp: new Date().toISOString(),
+        by: currentUser.fullName || 'Treasurer',
+      };
+      setBackupHistory((prev) => {
+        const next = [newEntry, ...prev].slice(0, 10);
+        saveToStore('backup_history_v1', isDemoMode, next, activeChurch.id);
+        return next;
       });
 
       setBackupPassphrase('');
@@ -960,6 +1008,12 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleSaveRate = () => {
+    try {
+      updateExchangeRate(newExchangeRate);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Enter a valid exchange rate', 'error');
+      return;
+    }
     enqueueItem({
       entityType: 'AUDIT_LOG',
       entityId: `aud-${Date.now()}`,
@@ -971,7 +1025,7 @@ export const SettingsView: React.FC = () => {
       },
       deviceId: currentUser.deviceId || 'DEV-01',
     });
-    showToast(`Exchange rate updated to 1 USD = ${newExchangeRate} GHS`, 'success');
+    showToast(`Exchange rate updated to 1 USD = ${Number(newExchangeRate).toFixed(4)} GHS`, 'success');
   };
 
   const availableTeams = useMemo(() => {
@@ -1982,9 +2036,14 @@ export const SettingsView: React.FC = () => {
                 className="px-2.5 py-1 text-[13px] rounded-[var(--radius-sm)] border border-[var(--surface-border)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
               >
                 <option value="ALL">All users</option>
-                <option value="Kofi Mensah">Kofi Mensah (Treasurer)</option>
-                <option value="Akosua Osei">Akosua Osei (Finance Secretary)</option>
-                <option value="Kwame Boateng">Kwame Boateng (Counter)</option>
+                {auditUsers.map((entry) => {
+                  const [name, role] = entry.split('|');
+                  return (
+                    <option key={entry} value={name}>
+                      {name} ({role})
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <button
@@ -2021,28 +2080,36 @@ export const SettingsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--surface-border)]">
-                {filteredAudit.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-[var(--surface-subtle)] transition">
-                    <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
-                      {entry.timestamp}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-[var(--text-primary)]">
-                      {entry.user}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">
-                      {entry.role}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--text-primary)]">
-                      {entry.action}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--accent)] font-medium">
-                      {entry.record}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--text-muted)]">
-                      {entry.device}
+                {filteredAudit.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                      No audit log entries recorded yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredAudit.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-[var(--surface-subtle)] transition">
+                      <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
+                        {entry.timestamp}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-[var(--text-primary)]">
+                        {entry.user}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-secondary)]">
+                        {entry.role}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-primary)]">
+                        {entry.action}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--accent)] font-medium">
+                        {entry.record}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-muted)]">
+                        {entry.device}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -2146,8 +2213,25 @@ export const SettingsView: React.FC = () => {
                     </button>
 
                     <div className="pt-2 text-[13px] text-[var(--text-muted)] space-y-1 border-t border-[var(--surface-border)]">
-                      <div>Last backup: 02 Nov 2026, 09:12, by Kofi Mensah</div>
-                      <div>Recent backups: 24 Oct 2026, 17 Oct 2026</div>
+                      {backupHistory.length > 0 ? (
+                        <>
+                          <div>
+                            Last backup: {formatDate(backupHistory[0]!.timestamp.slice(0, 10))}, by{' '}
+                            {backupHistory[0]!.by}
+                          </div>
+                          {backupHistory.length > 1 && (
+                            <div>
+                              Recent backups:{' '}
+                              {backupHistory
+                                .slice(1, 4)
+                                .map((b) => formatDate(b.timestamp.slice(0, 10)))
+                                .join(', ')}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div>No encrypted backups recorded on this device yet.</div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2870,8 +2954,15 @@ export const SettingsView: React.FC = () => {
                   Used for denominational USD summary reporting and foreign currency translations.
                 </p>
               </div>
-              <div className="text-[12px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
-                Rate was set on 24 Oct 2026 (9 days ago)
+              <div
+                className={`text-[12px] px-2 py-0.5 rounded border ${
+                  rateAgeDays > 7
+                    ? 'text-amber-700 bg-amber-50 border-amber-200'
+                    : 'text-[var(--text-secondary)] bg-[var(--surface-subtle)] border-[var(--surface-border)]'
+                }`}
+              >
+                Rate was set on {formatDate(activeUsdRate.rateDate)} (
+                {rateAgeDays === 0 ? 'today' : `${rateAgeDays} ${rateAgeDays === 1 ? 'day' : 'days'} ago`})
               </div>
             </div>
 
@@ -2894,7 +2985,7 @@ export const SettingsView: React.FC = () => {
               </button>
             </div>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Last updated by Kofi Mensah on 24 Oct 2026. Rate warning triggers automatically when older than 7 days.
+              Last updated by {activeUsdRate.enteredBy} on {formatDate(activeUsdRate.rateDate)}. Rate warning triggers automatically when older than 7 days.
             </p>
           </div>
 

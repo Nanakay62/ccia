@@ -15,7 +15,7 @@ import {
 import { useTenant } from '../../context/TenantContext.js';
 import { slugifyChurchName, type OnboardingPresetType, type SubscriptionTier } from '@church/domain';
 import { FloatingLedgerBackground } from './FloatingLedgerBackground.js';
-import { PhoneCountingMockup } from './LandingVisuals.js';
+import { HeroDeviceShowcase } from './LandingVisuals.js';
 import { LANDING_SITE_CONFIG } from '../../config/landingConfig.js';
 import { getSupabaseClient } from '@church/db';
 
@@ -468,14 +468,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
         >
           <FloatingLedgerBackground heroRef={heroRef} />
 
-          <div className="relative z-10 max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
-            <div className="lg:col-span-7 space-y-6">
-              <h1 className="text-[32px] sm:text-[40px] lg:text-[48px] font-semibold tracking-tight leading-[1.15] text-[#FFFFFF]">
+          <div className="relative z-10 max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+            <div className="lg:col-span-5 space-y-6">
+              <h1 className="text-[32px] sm:text-[40px] lg:text-[46px] font-semibold tracking-tight leading-[1.15] text-[#FFFFFF]">
                 Church accounting that never stops,{' '}
                 <span className="text-[#F5B62E]">even when the power goes.</span>
               </h1>
 
-              <p className="text-[16px] sm:text-[18px] text-[#C9D4F5] leading-[1.55] max-w-[580px]">
+              <p className="text-[16px] sm:text-[18px] text-[#C9D4F5] leading-[1.55] max-w-[540px]">
                 Count Sunday offerings on your phone, even offline. Approve payments and review fund
                 reports from anywhere.
               </p>
@@ -496,8 +496,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex justify-center lg:justify-end">
-              <PhoneCountingMockup />
+            <div className="lg:col-span-7 flex justify-center lg:justify-end">
+              <HeroDeviceShowcase />
             </div>
           </div>
         </section>

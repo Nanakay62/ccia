@@ -29,6 +29,7 @@ import { useSync } from '../../context/SyncContext.js';
 import { useBudget } from '../../context/BudgetContext.js';
 import { ToastContext } from '../../context/ToastContext.js';
 import { isDefaultTenant } from '../../utils/database.js';
+import { formatDate } from '../../config/churchSettings.js';
 import { canViewIndividualGiving } from '@church/domain';
 
 import { StatementStrip, StatementItem } from '../ui/StatementStrip.js';
@@ -63,7 +64,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const showSeedPreview = isDemoMode || isDefaultTenant(activeChurchId);
 
   const { incomeExpenditure, balanceSheet, fundBalance, givingSummary, pledgeStatus, auditLogReport, setDateRange } = useReports();
-  const { entries, trialBalance } = useLedger();
+  const { entries, trialBalance, activeUsdRate } = useLedger();
   const { countingSheets, getMaskedGivingRecords } = useGiving();
   const { requisitions, approveRequisition, rejectRequisition } = useExpenses();
   const { needsAttentionCount } = useSync();
@@ -73,8 +74,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   // Dashboard controls state
   const [period, setPeriod] = useState<DashboardPeriod>('this-month');
   const [currency, setCurrency] = useState<'GHS' | 'USD'>('GHS');
-  const usdRate = 15.5;
-  const rateDate = '24 Oct 2026';
+  const usdRate = activeUsdRate.rate;
+  const rateDate = formatDate(activeUsdRate.rateDate);
 
   const handlePeriodChange = (nextPeriod: DashboardPeriod) => {
     setPeriod(nextPeriod);
@@ -109,43 +110,41 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   }, [balanceSheet.currentAssets]);
 
   const statementItems: StatementItem[] = useMemo(() => {
-    const hasSeedMetrics = showSeedPreview && incomeExpenditure.totalIncomePesewas > 0n;
     return [
       {
         id: 'giving-income',
         label: 'Total Giving & Income',
         ghsPesewas: incomeExpenditure.totalIncomePesewas,
-        changeText: hasSeedMetrics ? '+12.4%' : '—',
-        changeType: hasSeedMetrics ? 'positive' : 'neutral',
-        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
+        changeText: '—',
+        changeType: 'neutral',
+        subtext: 'selected period',
       },
       {
         id: 'expenditure',
         label: 'Total expenditure',
         ghsPesewas: incomeExpenditure.totalExpensePesewas,
-        changeText: hasSeedMetrics ? '-3.8%' : '—',
-        changeType: hasSeedMetrics ? 'negative' : 'neutral',
-        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
+        changeText: '—',
+        changeType: 'neutral',
+        subtext: 'selected period',
       },
       {
         id: 'net-surplus',
         label: 'Net surplus',
         ghsPesewas: incomeExpenditure.netSurplusDeficitPesewas,
-        changeText: hasSeedMetrics ? '+18.2%' : '—',
-        changeType: hasSeedMetrics ? 'positive' : 'neutral',
-        subtext: hasSeedMetrics ? 'vs last month' : 'selected period',
+        changeText: '—',
+        changeType: 'neutral',
+        subtext: 'selected period',
       },
       {
         id: 'cash-bank',
         label: 'Liquid Cash & Bank',
         ghsPesewas: cashAndBankPesewas,
-        changeText: hasSeedMetrics ? '+5.1%' : '—',
+        changeText: '—',
         changeType: 'neutral',
-        subtext: cashAndBankPesewas > 0n ? 'healthy liquidity' : 'no cash balances yet',
+        subtext: cashAndBankPesewas > 0n ? 'available cash & bank' : 'no cash balances yet',
       },
     ];
   }, [
-    showSeedPreview,
     incomeExpenditure.totalIncomePesewas,
     incomeExpenditure.totalExpensePesewas,
     incomeExpenditure.netSurplusDeficitPesewas,
@@ -490,10 +489,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           }}
           onRejectRequisition={(id) => rejectRequisition(id, 'Returned by Pastor')}
         />
-        <FundsTableSection funds={fundRows} currency={currency} />
+        <FundsTableSection funds={fundRows} currency={currency} usdRate={usdRate} />
         <BudgetActualSection
           lines={budgetLines}
           currency={currency}
+          usdRate={usdRate}
           onNavigateToBudgets={() => onNavigate('budgets')}
         />
       </div>
@@ -598,6 +598,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       <FundsTableSection
         funds={fundRows}
         currency={currency}
+        usdRate={usdRate}
         onAddFund={() => onNavigate('settings')}
       />
 
@@ -606,12 +607,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         <GivingTrendSection
           categories={givingCategories}
           currency={currency}
+          usdRate={usdRate}
           onRecordGiving={() => onNavigate('counting')}
         />
 
         <BudgetActualSection
           lines={budgetLines}
           currency={currency}
+          usdRate={usdRate}
           onNavigateToBudgets={() => onNavigate('budgets')}
         />
       </div>
@@ -621,12 +624,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         <RecentTransactionsSection
           entries={recentTransactions}
           currency={currency}
+          usdRate={usdRate}
           onNavigateToLedger={() => onNavigate('ledger')}
         />
 
         <PledgesSection
           campaigns={campaignPledges}
           currency={currency}
+          usdRate={usdRate}
           onNavigateToGiving={() => onNavigate('giving')}
         />
       </div>

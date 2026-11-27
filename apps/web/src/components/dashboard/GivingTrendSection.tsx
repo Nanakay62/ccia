@@ -13,12 +13,14 @@ export interface GivingCategoryItem {
 interface GivingTrendSectionProps {
   categories: GivingCategoryItem[];
   currency: 'GHS' | 'USD';
+  usdRate?: number;
   onRecordGiving?: () => void;
 }
 
 export const GivingTrendSection: React.FC<GivingTrendSectionProps> = ({
   categories,
   currency,
+  usdRate = 15.5,
   onRecordGiving,
 }) => {
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
@@ -109,7 +111,7 @@ export const GivingTrendSection: React.FC<GivingTrendSectionProps> = ({
             <div className="space-y-3 pt-2">
               {categories.map((cat, idx) => {
                 const color = getCategoryColor(idx);
-                const amount = currency === 'GHS' ? cat.amountGhs : cat.amountGhs / 15.5;
+                const amount = currency === 'GHS' ? cat.amountGhs : cat.amountGhs / usdRate;
 
                 return (
                   <div key={cat.category} className="space-y-1">
@@ -159,7 +161,7 @@ export const GivingTrendSection: React.FC<GivingTrendSectionProps> = ({
               </thead>
               <tbody className="divide-y divide-[var(--surface-border-subtle)] text-[13px]">
                 {categories.map((cat) => {
-                  const amount = currency === 'GHS' ? cat.amountGhs : cat.amountGhs / 15.5;
+                  const amount = currency === 'GHS' ? cat.amountGhs : cat.amountGhs / usdRate;
                   return (
                     <tr key={cat.category} className="hover:bg-[var(--surface-subtle)] transition">
                       <td className="py-2.5 px-3 font-medium text-[var(--text-primary)]">{cat.category}</td>

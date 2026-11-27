@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { AuthProvider, useAuth } from '../src/context/AuthContext.js';
 import { DemoProvider } from '../src/context/DemoContext.js';
 import { LedgerProvider } from '../src/context/LedgerContext.js';
@@ -95,7 +95,7 @@ describe('Phase 4: Security Basics & Dual-Custody Verification (Spec Section C1,
       expect(screen.getByPlaceholderText(/Enter password/i)).toBeTruthy();
     });
 
-    it('allows unlocking via online sign-in with password and TOTP code', () => {
+    it('allows unlocking via online sign-in with email and password', async () => {
       const OnlineSignInTester: React.FC = () => {
         const { isAppLocked } = useAuth();
         return (
@@ -117,12 +117,12 @@ describe('Phase 4: Security Basics & Dual-Custody Verification (Spec Section C1,
       fireEvent.click(switchBtn);
 
       const passwordInput = screen.getByPlaceholderText(/Enter password/i);
-      const mfaInput = screen.getByPlaceholderText(/6-digit code/i);
       const signInBtn = screen.getByRole('button', { name: /Sign in online/i });
 
       fireEvent.change(passwordInput, { target: { value: 'CorrectPassword123!' } });
-      fireEvent.change(mfaInput, { target: { value: '123456' } });
-      fireEvent.click(signInBtn);
+      await act(async () => {
+        fireEvent.click(signInBtn);
+      });
 
       expect(screen.getByTestId('lock-status').textContent).toBe('UNLOCKED');
     });

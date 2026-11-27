@@ -444,6 +444,14 @@ interface LedgerContextType {
   currentYearPeriods: AccountingPeriod[];
   updatePeriodStatus: (periodId: string, nextStatus: PeriodStatus) => void;
   exchangeRates: ExchangeRate[];
+  activeUsdRate: {
+    rate: number;
+    rateStr: string;
+    rateDate: string;
+    enteredBy: string;
+    notes?: string;
+  };
+  updateExchangeRate: (newRateStr: string, notes?: string) => void;
   entries: JournalEntry[];
   trialBalance: TrialBalanceReport;
   doctorReport: DoctorReport;
@@ -549,7 +557,34 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [periods, setPeriods] = useState<AccountingPeriod[]>(() =>
     loadFromStore('periods', isDemoMode, INITIAL_PERIODS, activeChurchId)
   );
-  const [exchangeRates] = useState<ExchangeRate[]>(INITIAL_EXCHANGE_RATES);
+  const buildDefaultExchangeRates = useCallback(
+    (churchId: string, seedFallback: boolean): ExchangeRate[] => {
+      if (seedFallback) {
+        return INITIAL_EXCHANGE_RATES;
+      }
+      return [
+        {
+          id: `rate-init-${churchId}`,
+          branchId: churchId,
+          rateDate: new Date().toISOString().slice(0, 10),
+          currency: 'USD',
+          rate: '15.5000',
+          enteredBy: currentUser.fullName || 'Church Treasurer',
+          notes: 'Initial USD benchmark rate',
+        },
+      ];
+    },
+    [currentUser.fullName]
+  );
+
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>(() =>
+    loadFromStore(
+      'exchange_rates',
+      isDemoMode,
+      buildDefaultExchangeRates(activeChurchId, useSeedFallback),
+      activeChurchId
+    )
+  );
   const [openingBalanceBatch, setOpeningBalanceBatch] = useState<OpeningBalanceCommittedBatch | null>(() =>
     loadFromStore(
       'opening_balance_batch',
@@ -614,6 +649,14 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEntries(loadFromStore('entries', isDemoMode, fallbackEntries, activeChurchId));
     setFinancialYears(loadFromStore('financial_years', isDemoMode, INITIAL_FINANCIAL_YEARS, activeChurchId));
     setPeriods(loadFromStore('periods', isDemoMode, INITIAL_PERIODS, activeChurchId));
+    setExchangeRates(
+      loadFromStore(
+        'exchange_rates',
+        isDemoMode,
+        buildDefaultExchangeRates(activeChurchId, useSeedFallback),
+        activeChurchId
+      )
+    );
     setOpeningBalanceBatch(
       loadFromStore(
         'opening_balance_batch',
@@ -708,6 +751,45 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     },
     [assertWritable, currentUser.fullName, currentUser.role, isDemoMode, activeChurchId]
+  );
+
+  const latestUsdEntry = exchangeRates.find((r) => r.currency === 'USD') || exchangeRates[0];
+  const parsedUsdNum = latestUsdEntry ? Number(latestUsdEntry.rate) : 15.5;
+  const activeUsdRate = {
+    rate: Number.isFinite(parsedUsdNum) && parsedUsdNum > 0 ? parsedUsdNum : 15.5,
+    rateStr: latestUsdEntry?.rate || '15.5000',
+    rateDate: latestUsdEntry?.rateDate || new Date().toISOString().slice(0, 10),
+    enteredBy:
+      latestUsdEntry?.enteredBy === 'user-0001-treasurer'
+        ? "Agnes De'Graft Dickson"
+        : latestUsdEntry?.enteredBy || currentUser.fullName || 'Church Treasurer',
+    notes: latestUsdEntry?.notes ?? undefined,
+  };
+
+  const updateExchangeRate = useCallback(
+    (newRateStr: string, notes?: string) => {
+      assertWritable('Update exchange rate');
+      const numeric = Number(newRateStr);
+      if (!Number.isFinite(numeric) || numeric <= 0) {
+        throw new Error('Exchange rate must be a positive number.');
+      }
+      const formatted = numeric.toFixed(4);
+      const newRecord: ExchangeRate = {
+        id: `rate-${Date.now()}`,
+        branchId: activeChurchId,
+        rateDate: new Date().toISOString().slice(0, 10),
+        currency: 'USD',
+        rate: formatted,
+        enteredBy: currentUser.fullName || 'Church Treasurer',
+        notes: notes || 'Updated by Treasurer in Settings',
+      };
+      setExchangeRates((prev) => {
+        const next = [newRecord, ...prev];
+        saveToStore('exchange_rates', isDemoMode, next, activeChurchId);
+        return next;
+      });
+    },
+    [assertWritable, activeChurchId, currentUser.fullName, isDemoMode]
   );
 
   const effectiveEntries = entries;
@@ -1514,6 +1596,8 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         currentYearPeriods,
         updatePeriodStatus,
         exchangeRates,
+        activeUsdRate,
+        updateExchangeRate,
         entries: effectiveEntries,
         trialBalance,
         doctorReport,

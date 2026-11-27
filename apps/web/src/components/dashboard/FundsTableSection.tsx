@@ -19,12 +19,14 @@ export interface FundRowData {
 interface FundsTableSectionProps {
   funds: FundRowData[];
   currency: 'GHS' | 'USD';
+  usdRate?: number;
   onAddFund?: () => void;
 }
 
 export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
   funds,
   currency,
+  usdRate = 15.5,
   onAddFund,
 }) => {
   const [showInactive, setShowInactive] = useState(false);
@@ -68,7 +70,7 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
           <div className="px-3 py-1 rounded-[var(--radius)] bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs">
             <span className="text-[var(--text-secondary)] mr-1.5">Unrestricted:</span>
             <MoneyCell
-              amountMajor={currency === 'GHS' ? unrestrictedTotalGhs : unrestrictedTotalGhs / 15.5}
+              amountMajor={currency === 'GHS' ? unrestrictedTotalGhs : unrestrictedTotalGhs / usdRate}
               currency={currency}
               className="font-semibold text-emerald-700 dark:text-emerald-300"
             />
@@ -76,7 +78,7 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
           <div className="px-3 py-1 rounded-[var(--radius)] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs">
             <span className="text-[var(--text-secondary)] mr-1.5">Restricted:</span>
             <MoneyCell
-              amountMajor={currency === 'GHS' ? restrictedTotalGhs : restrictedTotalGhs / 15.5}
+              amountMajor={currency === 'GHS' ? restrictedTotalGhs : restrictedTotalGhs / usdRate}
               currency={currency}
               className="font-semibold text-amber-700 dark:text-amber-300"
             />
@@ -156,13 +158,13 @@ export const FundsTableSection: React.FC<FundsTableSectionProps> = ({
                   </td>
                   <td className="py-2.5 px-4 text-right text-[var(--status-green)] text-xs">
                     <MoneyCell
-                      amountMajor={currency === 'GHS' ? fund.monthIncomeGhs : fund.monthIncomeGhs / 15.5}
+                      amountMajor={currency === 'GHS' ? fund.monthIncomeGhs : fund.monthIncomeGhs / usdRate}
                       currency={currency}
                     />
                   </td>
                   <td className="py-2.5 px-4 text-right text-[var(--text-secondary)] text-xs">
                     <MoneyCell
-                      amountMajor={currency === 'GHS' ? fund.monthSpendingGhs : fund.monthSpendingGhs / 15.5}
+                      amountMajor={currency === 'GHS' ? fund.monthSpendingGhs : fund.monthSpendingGhs / usdRate}
                       currency={currency}
                     />
                   </td>

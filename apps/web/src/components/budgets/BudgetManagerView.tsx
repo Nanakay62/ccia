@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useBudget } from '../../context/BudgetContext.js';
 import { useLedger } from '../../context/LedgerContext.js';
+import { useAuth } from '../../context/AuthContext.js';
 import { ToastContext } from '../../context/ToastContext.js';
 import { SlideOverPanel } from '../ui/SlideOverPanel.js';
 import { FinancialYearSelector } from '../ui/FinancialYearSelector.js';
@@ -45,6 +46,7 @@ const ACCOUNT_METADATA: Record<string, AccountMetadata> = {
 export const BudgetManagerView: React.FC = () => {
   const { activeBudget, applyRevision, getUtilization } = useBudget();
   const { entries, accounts, funds, selectedFinancialYear } = useLedger();
+  const { currentUser } = useAuth();
   const toastCtx = useContext(ToastContext);
   const showToast = toastCtx?.showToast ?? (() => {});
   const { navigate } = useRouter();
@@ -63,7 +65,9 @@ export const BudgetManagerView: React.FC = () => {
   const [selectedAccountCode, setSelectedAccountCode] = useState('5020');
   const [newAmountGhs, setNewAmountGhs] = useState('');
   const [revisionReason, setRevisionReason] = useState('');
-  const [authorizerRole, setAuthorizerRole] = useState('Elder Kofi Mensah (Treasurer)');
+  const [authorizerRole, setAuthorizerRole] = useState(
+    () => currentUser.fullName || 'Church Treasurer'
+  );
 
   // Account Detail Drawer State
   const [selectedLine, setSelectedLine] = useState<BudgetLine | null>(null);

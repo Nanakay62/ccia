@@ -3,30 +3,10 @@ import ReactDOM from 'react-dom/client';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { TenantProvider } from './context/TenantContext.js';
 import { LandingPageView } from './components/landing/LandingPageView.js';
+import { isLandingLocation } from './utils/landingRoute.js';
 import './index.css';
 
 const AuthenticatedApp = lazy(() => import('./AuthenticatedApp.js'));
-
-const LANDING_HASH_ROUTES = new Set([
-  'landing',
-  'how-it-works',
-  'features',
-  'reports',
-  'security',
-  'pricing',
-  'register',
-  'faq',
-]);
-
-function isLandingLocation(): boolean {
-  if (typeof window === 'undefined') return false;
-  const hashClean = (window.location.hash || '').split('?')[0]?.replace(/^#\/?/, '') || '';
-  if (hashClean) {
-    return LANDING_HASH_ROUTES.has(hashClean);
-  }
-  const path = window.location.pathname.replace(/^\/+/, '');
-  return path === 'landing';
-}
 
 const RootRouter: React.FC = () => {
   const { lockApp } = useAuth();

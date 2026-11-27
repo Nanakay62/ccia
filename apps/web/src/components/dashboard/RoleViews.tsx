@@ -15,6 +15,7 @@ import { Button } from '../ui/Button.js';
 import { MoneyCell } from '../ui/MoneyCell.js';
 import { StatusDot } from '../ui/StatusDot.js';
 import { EmptyState } from '../ui/EmptyState.js';
+import { useAuth } from '../../context/AuthContext.js';
 
 interface CommonRoleViewProps {
   currency: 'GHS' | 'USD';
@@ -383,7 +384,7 @@ export const AuditorDashboard: React.FC<AuditorDashboardProps> = ({
                     {log.action} • {log.entityType || 'LEDGER_ENTRY'}
                   </div>
                   <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                    Actor: {log.userName || 'Elder Kofi Mensah'} • Device: {log.deviceId?.slice(0, 12) || 'DEV-ACCRA-01'}
+                    Actor: {log.userName || 'System User'} • Device: {log.deviceId?.slice(0, 12) || 'DEV-LOCAL'}
                   </div>
                 </div>
                 <div className="text-right text-[11px] font-mono text-[var(--text-muted)]">
@@ -555,14 +556,13 @@ export const DeptHeadDashboard: React.FC<DeptHeadDashboardProps> = ({
 // "Users, roles, devices, sync status. No financial figures."
 // ---------------------------------------------------------------------------
 export const AdminDashboard: React.FC<CommonRoleViewProps> = ({ onNavigate }) => {
-  const users = [
-    { name: 'Elder Kofi Mensah', role: 'Treasurer', device: 'LAPTOP-TREAS-01', status: 'Active' },
-    { name: 'Deacon Kwesi Appiah', role: 'Finance Secretary', device: 'DESK-SEC-02', status: 'Active' },
-    { name: 'Sister Grace Addo', role: 'Counter A', device: 'TAB-COUNT-01', status: 'Active' },
-    { name: 'Brother Emmanuel Osei', role: 'Counter B', device: 'TAB-COUNT-02', status: 'Active' },
-    { name: 'Rev. Dr. Samuel Boateng', role: 'Pastor / Elder', device: 'PHONE-PASTOR-01', status: 'Active' },
-    { name: 'Mr. David Mensah', role: 'Auditor', device: 'LAPTOP-AUDIT-01', status: 'Active' },
-  ];
+  const { availableUsers } = useAuth();
+  const users = Object.values(availableUsers).map((u) => ({
+    name: u.fullName,
+    role: u.role,
+    device: u.deviceId || 'Pending enrollment',
+    status: 'Active',
+  }));
 
   return (
     <div className="space-y-6">
