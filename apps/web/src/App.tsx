@@ -65,6 +65,7 @@ import { SodExceptionsReportPage } from './components/security/SodExceptionsRepo
 import { SecurityEventsPage } from './components/security/SecurityEventsPage.js';
 import { VersionGateBanner } from './components/sync/VersionGateBanner.js';
 import { LandingPageView } from './components/landing/LandingPageView.js';
+import { RegisterChurchPage } from './components/landing/RegisterChurchPage.js';
 import { SuperAdminView } from './components/superadmin/SuperAdminView.js';
 
 const AppContent: React.FC = () => {
@@ -181,7 +182,23 @@ const AppContent: React.FC = () => {
           lockApp();
           navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
         }}
+        onNavigateRegister={(plan) =>
+          navigate(plan ? `#/register?plan=${encodeURIComponent(plan)}` : '#/register')
+        }
         onNavigateApp={() => navigate('#/dashboard')}
+      />
+    );
+  }
+
+  if (route.type === 'register') {
+    return (
+      <RegisterChurchPage
+        initialPlan={route.plan}
+        onNavigateLanding={(sectionId) => navigate(sectionId ? `#${sectionId}` : '#/landing')}
+        onNavigateLogin={(slug) => {
+          lockApp();
+          navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
+        }}
       />
     );
   }

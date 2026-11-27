@@ -28,6 +28,7 @@ export type AppRoute =
   | { type: 'sod-exceptions' }
   | { type: 'security-events' }
   | { type: 'landing' }
+  | { type: 'register'; plan?: 'single_assembly' | 'multi_branch' }
   | { type: 'login'; slug?: string }
   | { type: 'super-admin'; churchId?: string };
 
@@ -58,11 +59,22 @@ interface RouterContextType {
 const RouterContext = createContext<RouterContextType | undefined>(undefined);
 
 function parseHash(hash: string): AppRoute {
-  const withoutQuery = hash.split('?')[0] || '';
+  const [withoutQuery = '', queryPart = ''] = hash.split('?');
   const clean = withoutQuery.replace(/^#\/?/, '');
+  const rawPlan = new URLSearchParams(
+    queryPart || (typeof window !== 'undefined' ? window.location.search : '')
+  ).get('plan');
+  const registerPlan =
+    rawPlan === 'multi_branch'
+      ? ('multi_branch' as const)
+      : rawPlan === 'single_assembly'
+        ? ('single_assembly' as const)
+        : undefined;
+
   if (!clean && typeof window !== 'undefined') {
-    const path = window.location.pathname.replace(/^\/+/, '');
+    const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
     if (path === 'landing') return { type: 'landing' };
+    if (path === 'register') return { type: 'register', plan: registerPlan };
     if (path === 'login') return { type: 'login' };
     if (path.startsWith('c/')) {
       const slug = decodeURIComponent(path.slice(2).split('/')[0] || '');
@@ -79,6 +91,9 @@ function parseHash(hash: string): AppRoute {
     }
   }
   if (!clean || clean === 'dashboard') return { type: 'tab', tab: 'dashboard' };
+  if (clean === 'register') {
+    return { type: 'register', plan: registerPlan };
+  }
   if (
     clean === 'landing' ||
     clean === 'how-it-works' ||
@@ -86,7 +101,6 @@ function parseHash(hash: string): AppRoute {
     clean === 'reports' ||
     clean === 'security' ||
     clean === 'pricing' ||
-    clean === 'register' ||
     clean === 'faq'
   ) {
     return { type: 'landing' };
@@ -216,6 +230,8 @@ function routeToHash(route: AppRoute): string {
       return '#/security-events';
     case 'landing':
       return '#/landing';
+    case 'register':
+      return route.plan ? `#/register?plan=${encodeURIComponent(route.plan)}` : '#/register';
     case 'login':
       return route.slug ? `#/c/${encodeURIComponent(route.slug)}` : '#/login';
     case 'super-admin':

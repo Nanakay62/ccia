@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-library/react';
 import {
   buildTenantManifest,
   evaluateSubscriptionAccess,
@@ -18,6 +18,7 @@ import { ToastProvider } from '../src/context/ToastContext.js';
 import { RouterProvider, useRouter } from '../src/context/RouterContext.js';
 import { CountingSheetView } from '../src/components/giving/CountingSheetView.js';
 import { LandingPageView } from '../src/components/landing/LandingPageView.js';
+import { RegisterChurchPage } from '../src/components/landing/RegisterChurchPage.js';
 import { LockScreen } from '../src/components/LockScreen.js';
 import { SuperAdminView } from '../src/components/superadmin/SuperAdminView.js';
 import { ChurchLetterhead } from '../src/components/common/ChurchLetterhead.js';
@@ -225,11 +226,13 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     expect(screen.getByText('Grace Assembly — Legon Branch')).toBeDefined();
   });
 
-  it('7. renders public LandingPageView and creates a trial church with 12-char admin password', async () => {
+  it('7. renders public LandingPageView CTA and RegisterChurchPage to create a trial church with 12-char admin password', async () => {
+    const onNavigateRegister = vi.fn();
     render(
       <FullProviderWrapper>
         <LandingPageView
           onNavigateLogin={() => {}}
+          onNavigateRegister={onNavigateRegister}
           onNavigateApp={() => {}}
         />
       </FullProviderWrapper>
@@ -239,6 +242,24 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     expect(screen.getByText(/Simple pricing in Ghana Cedis/i)).toBeDefined();
     expect(screen.getByAltText(/Demo Assembly church accounting dashboard/i)).toBeDefined();
     expect(screen.getByAltText(/Demo Assembly Sunday counting sheet on an Android phone/i)).toBeDefined();
+
+    // FAQ accordion toggle on LandingPageView
+    const securityFaqBtn = screen.getByRole('button', {
+      name: /Is our data safe and separated from other churches\?/i,
+    });
+    fireEvent.click(securityFaqBtn);
+    expect(securityFaqBtn.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: /Start multi-branch trial/i }));
+    expect(onNavigateRegister).toHaveBeenCalledWith('multi_branch');
+
+    cleanup();
+
+    render(
+      <FullProviderWrapper>
+        <RegisterChurchPage initialPlan="single_assembly" onNavigateLogin={() => {}} />
+      </FullProviderWrapper>
+    );
 
     fireEvent.change(screen.getByPlaceholderText(/Victory Sanctuary Accra/i), {
       target: { value: 'New Covenant Temple' },
@@ -264,13 +285,6 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
     });
     expect(screen.getAllByText(/\/c\/new-covenant-temple/i).length).toBeGreaterThanOrEqual(1);
     expect(slugifyChurchName('Grace Assembly — Legon!')).toBe('grace-assembly-legon');
-
-    // FAQ accordion toggle
-    const securityFaqBtn = screen.getByRole('button', {
-      name: /Is our data safe and separated from other churches\?/i,
-    });
-    fireEvent.click(securityFaqBtn);
-    expect(securityFaqBtn.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('8. renders SuperAdminView when switched to Super Admin and shows ledger summary & statuses', () => {
@@ -427,7 +441,20 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
                 lockApp();
                 navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
               }}
+              onNavigateRegister={(plan) =>
+                navigate(plan ? `#/register?plan=${encodeURIComponent(plan)}` : '#/register')
+              }
               onNavigateApp={() => navigate('#/dashboard')}
+            />
+          )}
+          {route.type === 'register' && (
+            <RegisterChurchPage
+              initialPlan={route.plan}
+              onNavigateLanding={() => navigate('#/landing')}
+              onNavigateLogin={(slug) => {
+                lockApp();
+                navigate(slug ? `#/c/${encodeURIComponent(slug)}` : '#/login');
+              }}
             />
           )}
           {route.type === 'login' && <LockScreen />}
@@ -435,7 +462,7 @@ describe('Multi-Tenant White-Label SaaS Refactor', () => {
       );
     };
 
-    window.location.hash = '#/landing';
+    window.location.hash = '#/register';
 
     render(
       <FullProviderWrapper>

@@ -12,15 +12,14 @@ import {
   Mail,
   MessageCircle,
 } from 'lucide-react';
-import { useTenant } from '../../context/TenantContext.js';
-import { slugifyChurchName, type OnboardingPresetType, type SubscriptionTier } from '@church/domain';
+import { type SubscriptionTier } from '@church/domain';
 import { FloatingLedgerBackground } from './FloatingLedgerBackground.js';
 import { HeroDeviceShowcase } from './LandingVisuals.js';
 import { LANDING_SITE_CONFIG } from '../../config/landingConfig.js';
-import { getSupabaseClient } from '@church/db';
 
 interface LandingPageViewProps {
   onNavigateLogin: (slug?: string) => void;
+  onNavigateRegister?: (plan?: SubscriptionTier) => void;
   onNavigateApp?: () => void;
 }
 
@@ -153,38 +152,16 @@ const SECURITY_ITEMS = [
   },
 ] as const;
 
-interface FieldErrors {
-  churchName?: string;
-  adminEmail?: string;
-  adminPassword?: string;
-  confirmPassword?: string;
-  general?: string;
-}
-
-export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogin }) => {
-  const { provisionChurch, setPreviewSlug } = useTenant();
+export const LandingPageView: React.FC<LandingPageViewProps> = ({
+  onNavigateLogin,
+  onNavigateRegister,
+}) => {
   const heroRef = useRef<HTMLElement | null>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeReportTab, setActiveReportTab] = useState<ReportTabKey>('counting');
   const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0].id);
-
-  // Registration form state
-  const [churchName, setChurchName] = useState('');
-  const [shortName, setShortName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [tier, setTier] = useState<SubscriptionTier>('single_assembly');
-  const [preset, setPreset] = useState<OnboardingPresetType>('CHARISMATIC');
-  const [primaryColor, setPrimaryColor] = useState('#101C4D');
-  const [createdSlug, setCreatedSlug] = useState<string | null>(null);
-  const [createdEmail, setCreatedEmail] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Close mobile menu on Escape
   useEffect(() => {
@@ -199,19 +176,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
 
-  const handleChurchNameChange = (value: string) => {
-    setChurchName(value);
-    if (fieldErrors.churchName || fieldErrors.general) {
-      setFieldErrors((prev) => ({ ...prev, churchName: undefined, general: undefined }));
+  const goToRegister = (selectedTier?: SubscriptionTier) => {
+    setMobileMenuOpen(false);
+    if (onNavigateRegister) {
+      onNavigateRegister(selectedTier);
+      return;
     }
-    if (!slugManuallyEdited) {
-      setSlug(slugifyChurchName(value));
-    }
-  };
-
-  const handleSlugChange = (value: string) => {
-    setSlugManuallyEdited(true);
-    setSlug(slugifyChurchName(value));
+    window.location.hash = selectedTier
+      ? `#/register?plan=${encodeURIComponent(selectedTier)}`
+      : '#/register';
   };
 
   const scrollToSection = (
@@ -227,99 +200,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
   };
 
   const handleSelectPlan = (selectedTier: SubscriptionTier) => {
-    setTier(selectedTier);
-    const el = document.getElementById('register');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    goToRegister(selectedTier);
   };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const errors: FieldErrors = {};
-
-    const cleanName = churchName.trim();
-    const cleanEmail = adminEmail.trim();
-    const cleanSlug = slug.trim() || slugifyChurchName(shortName || cleanName);
-
-    if (cleanName.length < 2) {
-      errors.churchName = 'Enter your church full name.';
-    }
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      errors.adminEmail = 'Enter a valid administrator email address.';
-    }
-    if (adminPassword.length < 12) {
-      errors.adminPassword = 'Password must be at least 12 characters long.';
-    }
-    if (!confirmPassword || adminPassword !== confirmPassword) {
-      errors.confirmPassword = 'Passwords do not match. Re-enter the same password.';
-    }
-
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      return;
-    }
-
-    setFieldErrors({});
-    setIsSubmitting(true);
-    try {
-      // Server-side validation RPC when Supabase is configured and reachable
-      const supabaseClient = getSupabaseClient();
-      if (supabaseClient) {
-        try {
-          const { error: rpcError } = await supabaseClient.rpc('validate_church_registration_payload', {
-            p_church_name: cleanName,
-            p_slug: cleanSlug,
-            p_admin_email: cleanEmail,
-            p_admin_password: adminPassword,
-            p_confirm_password: confirmPassword,
-          });
-          if (
-            rpcError &&
-            !rpcError.message.includes('Could not find the function') &&
-            !/fetch|network|failed to fetch/i.test(rpcError.message)
-          ) {
-            setFieldErrors({ general: rpcError.message });
-            return;
-          }
-        } catch {
-          // Offline / unreachable cloud fallback: client + TenantContext 12-char validation still enforced
-        }
-      }
-
-      const created = provisionChurch({
-        name: cleanName,
-        shortName: (shortName || cleanName).trim(),
-        slug: cleanSlug,
-        subscriptionTier: tier,
-        preset,
-        primaryColor,
-        adminEmail: cleanEmail,
-        adminPassword,
-        confirmPassword,
-        requireStrongPassword: true,
-      });
-
-      setCreatedSlug(created.slug);
-      setCreatedEmail(created.email || cleanEmail);
-      setChurchName('');
-      setShortName('');
-      setSlug('');
-      setSlugManuallyEdited(false);
-      setAdminEmail('');
-      setAdminPassword('');
-      setConfirmPassword('');
-    } catch (err) {
-      setFieldErrors({
-        general: err instanceof Error ? err.message : 'Unable to create church workspace right now.',
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const liveSlugPreview =
-    slug.trim() || slugifyChurchName(shortName || churchName) || 'your-church';
 
   const activeReport =
     REPORT_TABS.find((tab) => tab.key === activeReportTab) ?? REPORT_TABS[0]!;
@@ -349,7 +231,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
   );
 
   return (
-    <div className="landing-page min-h-screen overflow-x-hidden bg-[#FFFFFF] text-[#111827]">
+    <div className="landing-page min-h-screen overflow-x-clip bg-[#FFFFFF] text-[#111827]">
       {/* Skip to content link for keyboard navigation */}
       <a
         href="#main-content"
@@ -387,8 +269,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
             {navLinks.map((item) => (
               <a
                 key={item.id}
-                href={`#${item.id}`}
-                onClick={(e) => scrollToSection(e, item.id)}
+                href={item.id === 'register' ? '#/register' : `#${item.id}`}
+                onClick={(e) => {
+                  if (item.id === 'register') {
+                    e.preventDefault();
+                    goToRegister();
+                  } else {
+                    scrollToSection(e, item.id);
+                  }
+                }}
                 className="min-h-[44px] inline-flex items-center whitespace-nowrap hover:text-[#101C4D] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#2547D0] rounded-[4px] px-1"
               >
                 {item.label}
@@ -435,8 +324,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
             {navLinks.map((item) => (
               <a
                 key={item.id}
-                href={`#${item.id}`}
-                onClick={(e) => scrollToSection(e, item.id)}
+                href={item.id === 'register' ? '#/register' : `#${item.id}`}
+                onClick={(e) => {
+                  if (item.id === 'register') {
+                    e.preventDefault();
+                    goToRegister();
+                  } else {
+                    scrollToSection(e, item.id);
+                  }
+                }}
                 className="flex items-center min-h-[44px] px-3 rounded-[4px] text-[16px] font-semibold text-[#111827] hover:bg-[#F4F7FF] transition-colors duration-150"
               >
                 {item.label}
@@ -482,8 +378,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
                 <a
-                  href="#register"
-                  onClick={(e) => scrollToSection(e, 'register')}
+                  href="#/register"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    goToRegister();
+                  }}
                   className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-[4px] bg-[#F5B62E] hover:bg-[#E5A61E] text-[#101C4D] font-ui text-[16px] font-semibold transition-colors duration-150"
                 >
                   <span>Register your church</span>
@@ -919,347 +818,50 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
           </div>
         </section>
 
-        {/* 9. Registration (Tint — one form card, grouped fields, required 12+ char password) */}
-        <section id="register" className="bg-[#F4F7FF] py-16 sm:py-24">
-          <div className="max-w-[720px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        {/* 9. Closing Call to Action (Dedicated /register page) */}
+        <section id="get-started" className="bg-[#F4F7FF] py-16 sm:py-20">
+          <div className="max-w-[780px] mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
             <div className="space-y-2">
-              <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-tight text-[#111827]">
-                Register your church
+              <h2 className="text-[26px] sm:text-[34px] font-semibold tracking-tight text-[#111827]">
+                Ready to set up your church’s books?
               </h2>
               <p className="text-[16px] sm:text-[18px] text-[#4B5563] leading-[1.55]">
-                Create your church’s own workspace and start your 30-day free trial.
+                Start your 30-day free trial with your church’s own web address, logo, and officer roles.
               </p>
             </div>
 
-            {createdSlug && (
-              <div
-                role="status"
-                className="p-5 rounded-[8px] bg-[#DDF5EA] border border-[#0B6B4A]/25 text-[#0B6B4A] space-y-3"
+            <div className="flex flex-wrap items-center justify-center gap-4 pt-1">
+              <a
+                href="#/register"
+                onClick={(e) => {
+                  e.preventDefault();
+                  goToRegister();
+                }}
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] font-ui text-[16px] font-semibold transition-colors duration-150"
               >
-                <div className="flex items-center gap-2 font-ui text-[17px] font-semibold">
-                  <Check className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  <span>Your church workspace is ready</span>
-                </div>
-                <p className="text-[15px] text-[#111827]">
-                  Your church’s web address is{' '}
-                  <strong className="font-semibold">
-                    {LANDING_SITE_CONFIG.appDomain}/c/{createdSlug}
-                  </strong>
-                  {createdEmail ? (
-                    <>
-                      {' '}
-                      with administrator email{' '}
-                      <strong className="font-semibold">{createdEmail}</strong>
-                    </>
-                  ) : null}
-                  .
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewSlug(createdSlug);
-                    onNavigateLogin(createdSlug);
-                  }}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-[4px] bg-[#0B6B4A] hover:opacity-95 text-[#FFFFFF] text-[15px] font-semibold transition-opacity duration-150"
-                >
-                  <span>Sign in to your church workspace</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            )}
+                <span>Register your church</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </a>
 
-            <form
-              onSubmit={(e) => void handleRegister(e)}
-              noValidate
-              className="rounded-[8px] border border-[#DCE3F4] bg-[#FFFFFF] p-6 sm:p-8 space-y-8"
-            >
-              {fieldErrors.general && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-[4px] bg-rose-50 border border-rose-300 text-rose-800 text-[15px] font-medium"
+              <button
+                type="button"
+                onClick={() => onNavigateLogin()}
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] hover:bg-[#FFFFFF]/80 text-[#101C4D] font-ui text-[16px] font-semibold transition-colors duration-150"
+              >
+                <span>Church login</span>
+              </button>
+
+              {LANDING_SITE_CONFIG.demoContactHref && (
+                <a
+                  href={LANDING_SITE_CONFIG.demoContactHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 text-[15px] font-ui font-semibold text-[#2547D0] hover:underline"
                 >
-                  {fieldErrors.general}
-                </div>
+                  {LANDING_SITE_CONFIG.demoContactLabel || 'Request a demo'}
+                </a>
               )}
-
-              {/* Group 1: Church details */}
-              <fieldset className="space-y-4">
-                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
-                  Church details
-                </legend>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                  <div>
-                    <label
-                      htmlFor="reg-church-name"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Church full name *
-                    </label>
-                    <input
-                      id="reg-church-name"
-                      type="text"
-                      required
-                      value={churchName}
-                      onChange={(e) => handleChurchNameChange(e.target.value)}
-                      placeholder="e.g., Victory Sanctuary Accra"
-                      aria-invalid={Boolean(fieldErrors.churchName)}
-                      aria-describedby={fieldErrors.churchName ? 'err-church-name' : undefined}
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                    {fieldErrors.churchName && (
-                      <p id="err-church-name" className="mt-1 text-[13px] text-rose-700 font-medium">
-                        {fieldErrors.churchName}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-short-name"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Short name (for phone home screen)
-                    </label>
-                    <input
-                      id="reg-short-name"
-                      type="text"
-                      value={shortName}
-                      onChange={(e) => setShortName(e.target.value)}
-                      placeholder="e.g., Victory Accra"
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="reg-slug"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Your church’s own web address
-                    </label>
-                    <input
-                      id="reg-slug"
-                      type="text"
-                      value={slug}
-                      onChange={(e) => handleSlugChange(e.target.value)}
-                      placeholder="victory-accra"
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                    <p className="mt-1.5 text-[14px] text-[#4B5563] break-all">
-                      Web address preview:{' '}
-                      <span className="font-semibold text-[#101C4D]">
-                        https://{LANDING_SITE_CONFIG.appDomain}/c/{liveSlugPreview}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-preset"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Offering streams starter preset
-                    </label>
-                    <select
-                      id="reg-preset"
-                      value={preset}
-                      onChange={(e) => setPreset(e.target.value as OnboardingPresetType)}
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    >
-                      <option value="STANDARD">Standard (Tithes, General offering)</option>
-                      <option value="CHARISMATIC">
-                        Charismatic (Tithes, General, Seed faith, First fruit)
-                      </option>
-                      <option value="CUSTOM">Custom (Start blank)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-color"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Church colour (for your signed-in app)
-                    </label>
-                    <div className="flex items-center gap-3">
-                      <input
-                        id="reg-color"
-                        type="color"
-                        value={primaryColor}
-                        onChange={(e) => setPrimaryColor(e.target.value)}
-                        className="h-11 w-16 rounded-[4px] border border-[#C9D4F5] cursor-pointer bg-[#FFFFFF]"
-                      />
-                      <span className="text-[14px] text-[#4B5563]">
-                        Used on your own login screen and reports
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </fieldset>
-
-              {/* Group 2: Administrator */}
-              <fieldset className="space-y-4">
-                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
-                  Administrator
-                </legend>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="reg-admin-email"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Administrator or treasurer email *
-                    </label>
-                    <input
-                      id="reg-admin-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={adminEmail}
-                      onChange={(e) => {
-                        setAdminEmail(e.target.value);
-                        if (fieldErrors.adminEmail) {
-                          setFieldErrors((prev) => ({ ...prev, adminEmail: undefined }));
-                        }
-                      }}
-                      placeholder="treasurer@yourchurch.org"
-                      aria-invalid={Boolean(fieldErrors.adminEmail)}
-                      aria-describedby={fieldErrors.adminEmail ? 'err-admin-email' : undefined}
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                    {fieldErrors.adminEmail && (
-                      <p id="err-admin-email" className="mt-1 text-[13px] text-rose-700 font-medium">
-                        {fieldErrors.adminEmail}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-admin-password"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Admin password *
-                    </label>
-                    <input
-                      id="reg-admin-password"
-                      type="password"
-                      required
-                      minLength={12}
-                      autoComplete="new-password"
-                      value={adminPassword}
-                      onChange={(e) => {
-                        setAdminPassword(e.target.value);
-                        if (fieldErrors.adminPassword) {
-                          setFieldErrors((prev) => ({ ...prev, adminPassword: undefined }));
-                        }
-                      }}
-                      placeholder="At least 12 characters"
-                      aria-invalid={Boolean(fieldErrors.adminPassword)}
-                      aria-describedby="hint-admin-password"
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                    <p
-                      id="hint-admin-password"
-                      className={`mt-1 text-[13px] ${
-                        fieldErrors.adminPassword ? 'text-rose-700 font-medium' : 'text-[#4B5563]'
-                      }`}
-                    >
-                      {fieldErrors.adminPassword || 'Use at least 12 characters.'}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-confirm-password"
-                      className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                    >
-                      Confirm password *
-                    </label>
-                    <input
-                      id="reg-confirm-password"
-                      type="password"
-                      required
-                      minLength={12}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => {
-                        setConfirmPassword(e.target.value);
-                        if (fieldErrors.confirmPassword) {
-                          setFieldErrors((prev) => ({ ...prev, confirmPassword: undefined }));
-                        }
-                      }}
-                      placeholder="Re-enter your password"
-                      aria-invalid={Boolean(fieldErrors.confirmPassword)}
-                      aria-describedby={
-                        fieldErrors.confirmPassword ? 'err-confirm-password' : undefined
-                      }
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                    />
-                    {fieldErrors.confirmPassword && (
-                      <p
-                        id="err-confirm-password"
-                        className="mt-1 text-[13px] text-rose-700 font-medium"
-                      >
-                        {fieldErrors.confirmPassword}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </fieldset>
-
-              {/* Group 3: Plan */}
-              <fieldset className="space-y-4">
-                <legend className="font-ui text-[18px] font-semibold text-[#111827] pb-2 border-b border-[#DCE3F4] w-full">
-                  Plan
-                </legend>
-
-                <div className="pt-1">
-                  <label
-                    htmlFor="reg-tier"
-                    className="block font-ui text-[14px] font-semibold text-[#111827] mb-1.5"
-                  >
-                    Choose your plan
-                  </label>
-                  <select
-                    id="reg-tier"
-                    value={tier}
-                    onChange={(e) => setTier(e.target.value as SubscriptionTier)}
-                    className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#C9D4F5] bg-[#FFFFFF] text-[16px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#2547D0]"
-                  >
-                    <option value="single_assembly">
-                      Single assembly — GHS 250 / month (GHS 3,000 / year)
-                    </option>
-                    <option value="multi_branch">
-                      Multi-branch — GHS 180 / branch / month
-                    </option>
-                  </select>
-                </div>
-              </fieldset>
-
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-[4px] bg-[#2547D0] hover:bg-[#1D3AB5] text-[#FFFFFF] text-[16px] font-semibold transition-colors duration-150 disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Creating workspace...' : 'Create church workspace'}
-                </button>
-
-                {LANDING_SITE_CONFIG.demoContactHref && (
-                  <a
-                    href={LANDING_SITE_CONFIG.demoContactHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center min-h-[44px] px-4 text-[15px] font-ui font-semibold text-[#2547D0] hover:underline"
-                  >
-                    {LANDING_SITE_CONFIG.demoContactLabel || 'Request a demo'}
-                  </a>
-                )}
-              </div>
-            </form>
+            </div>
           </div>
         </section>
       </main>
@@ -1294,8 +896,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onNavigateLogi
               {navLinks.map((item) => (
                 <li key={item.id}>
                   <a
-                    href={`#${item.id}`}
-                    onClick={(e) => scrollToSection(e, item.id)}
+                    href={item.id === 'register' ? '#/register' : `#${item.id}`}
+                    onClick={(e) => {
+                      if (item.id === 'register') {
+                        e.preventDefault();
+                        goToRegister();
+                      } else {
+                        scrollToSection(e, item.id);
+                      }
+                    }}
                     className="inline-flex items-center min-h-[36px] hover:text-[#FFFFFF] transition-colors duration-150"
                   >
                     {item.label}
