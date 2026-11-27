@@ -27,7 +27,7 @@ export function UnderlineTabs<T extends string = string>({
 }: UnderlineTabsProps<T>) {
   return (
     <div
-      className={`flex items-center border-b border-[var(--surface-border)] gap-6 text-[14px] select-none ${className}`}
+      className={`flex flex-nowrap items-center border-b border-[var(--surface-border)] gap-4 sm:gap-6 text-[14px] select-none overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className}`}
       role={tabRole === 'tab' ? 'tablist' : undefined}
       aria-label={ariaLabel}
     >
@@ -42,7 +42,7 @@ export function UnderlineTabs<T extends string = string>({
             aria-label={tab.ariaLabel}
             disabled={tab.disabled}
             onClick={() => onChange(tab.id)}
-            className={`pb-2.5 font-medium transition flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-t-[2px] disabled:opacity-40 disabled:cursor-not-allowed ${
+            className={`pb-2.5 font-medium transition flex items-center gap-1.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-t-[2px] disabled:opacity-40 disabled:cursor-not-allowed ${
               isActive
                 ? 'border-b-2 border-[var(--accent)] text-[var(--accent)] font-semibold'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-b-2 border-transparent'

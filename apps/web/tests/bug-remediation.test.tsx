@@ -249,6 +249,7 @@ describe('Bug Audit Web Integration Regression Suite', () => {
 
       // USD_SUMMARY CSV export must contain converted USD values ($ / divided by 15.5000), not raw GHS
       await act(async () => {
+        reportsOps!.setDateRange('2026-10-01', '2026-10-31');
         reportsOps!.setActiveReport('USD_SUMMARY');
         reportsOps!.setCurrencyMode('USD_SUMMARY');
       });

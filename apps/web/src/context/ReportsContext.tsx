@@ -129,6 +129,17 @@ export interface ReportsContextValue {
 
 const ReportsContext = createContext<ReportsContextValue | null>(null);
 
+function getCurrentMonthBounds(anchor: Date = new Date()): { start: string; end: string } {
+  const y = anchor.getUTCFullYear();
+  const m = anchor.getUTCMonth();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return {
+    start: `${y}-${pad(m + 1)}-01`,
+    end: `${y}-${pad(m + 1)}-${pad(lastDay)}`,
+  };
+}
+
 export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { accounts, funds, entries, trialBalance } = useLedger();
   const { members, pledges, givingRecords, countingSheets } = useGiving();
@@ -139,9 +150,10 @@ export const ReportsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const tenantBranchName = activeChurch.shortName;
   const tenantTaxRegNumber = isDefaultTenant(activeChurchId) ? defaultChurchSettings.taxRegNumber : '';
 
+  const [initialMonth] = useState(() => getCurrentMonthBounds());
   const [activeReport, setActiveReport] = useState<ReportType>('INCOME_EXPENDITURE');
-  const [periodStart, setPeriodStart] = useState('2026-10-01');
-  const [periodEnd, setPeriodEnd] = useState('2026-10-31');
+  const [periodStart, setPeriodStart] = useState(initialMonth.start);
+  const [periodEnd, setPeriodEnd] = useState(initialMonth.end);
   const [selectedFundId, setSelectedFundId] = useState('ALL');
   const [currencyMode, setCurrencyMode] = useState<'GHS' | 'USD_SUMMARY'>('GHS');
   const [usdExchangeRate, setUsdExchangeRate] = useState('15.5000');

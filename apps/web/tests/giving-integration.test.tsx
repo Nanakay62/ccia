@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthProvider } from '../src/context/AuthContext.js';
 import { DemoProvider } from '../src/context/DemoContext.js';
+import { TenantProvider } from '../src/context/TenantContext.js';
 import { LedgerProvider } from '../src/context/LedgerContext.js';
 import { SyncProvider } from '../src/context/SyncContext.js';
 import { GivingProvider } from '../src/context/GivingContext.js';
@@ -12,15 +13,21 @@ import { GivingDirectoryView } from '../src/components/giving/GivingDirectoryVie
 import { PrintableReceiptModal } from '../src/components/giving/PrintableReceiptModal.js';
 import type { PrintableReceipt } from '@church/domain';
 
+beforeEach(() => {
+  localStorage.clear();
+});
+
 const TestAppProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <AuthProvider>
     <DemoProvider>
       <SyncProvider>
-        <LedgerProvider>
-          <GivingProvider>
-            <ToastProvider>{children}</ToastProvider>
-          </GivingProvider>
-        </LedgerProvider>
+        <TenantProvider>
+          <LedgerProvider>
+            <GivingProvider>
+              <ToastProvider>{children}</ToastProvider>
+            </GivingProvider>
+          </LedgerProvider>
+        </TenantProvider>
       </SyncProvider>
     </DemoProvider>
   </AuthProvider>
@@ -117,6 +124,67 @@ describe('Phase 4: CountingSheetView Web UI', () => {
       expect(screen.queryByRole('heading', { name: /Add counter to roster/i })).toBeNull();
       expect(screen.getAllByText(/Deacon Kwabena Mensah/i)[0]).toBeDefined();
     });
+  });
+
+  it('loads tenant-scoped counter roster for non-default churches and keeps tabs single-line scrollable on mobile', () => {
+    const demoChurchId = '00000000-0000-0000-0000-000000009999';
+    localStorage.setItem(
+      'church_saas_churches_v1',
+      JSON.stringify([
+        {
+          id: demoChurchId,
+          name: 'Demo Assembly',
+          shortName: 'East Cantonments, Accra',
+          slug: 'demo-assembly',
+          subscriptionStatus: 'active',
+          subscriptionTier: 'single_assembly',
+          subscriptionExpiresAt: '2027-11-01T00:00:00Z',
+        },
+      ])
+    );
+    localStorage.setItem(
+      'church_accounts_cached_user',
+      JSON.stringify({
+        id: 'demo-user-1',
+        fullName: 'Ama Boateng',
+        email: 'treasurer@demoassembly.example',
+        role: 'Treasurer',
+        branchId: demoChurchId,
+        churchId: demoChurchId,
+        churchSlug: 'demo-assembly',
+        branchName: 'East Cantonments, Accra',
+        deviceId: 'DEV-DA-01',
+        devicePrefix: 'DA-01',
+      })
+    );
+    localStorage.setItem(
+      `cashbook_offline_${demoChurchId}_church_counter_roster`,
+      JSON.stringify([
+        { id: 'da-c1', name: 'Daniel Owusu', isPermanent: true, role: 'Counter' },
+        { id: 'da-c2', name: 'Grace Mensah', isPermanent: true, role: 'Counter' },
+      ])
+    );
+
+    render(
+      <TestAppProviders>
+        <CountingSheetView />
+      </TestAppProviders>
+    );
+
+    // Sign-off labels match tenant-scoped selects instead of falling back to default Mabel Ankrah / Emmanuel Ofori
+    expect(screen.getByText(/Counter 1: Daniel Owusu/i)).toBeDefined();
+    expect(screen.getByText(/Counter 2: Grace Mensah/i)).toBeDefined();
+    expect((screen.getByLabelText('Assign first counter') as HTMLSelectElement).value).toBe('da-c1');
+    expect((screen.getByLabelText('Assign second counter') as HTMLSelectElement).value).toBe('da-c2');
+    expect(screen.queryByText(/Mabel Ankrah/i)).toBeNull();
+
+    // Channel tabs prevent two-line mobile wrapping with single-line horizontal scroll
+    const tablist = screen.getByRole('tablist');
+    expect(tablist.className).toContain('overflow-x-auto');
+    expect(tablist.className).toContain('flex-nowrap');
+    const firstTab = screen.getByRole('tab', { name: /^GHS cash$/i });
+    expect(firstTab.className).toContain('whitespace-nowrap');
+    expect(firstTab.className).toContain('shrink-0');
   });
 });
 

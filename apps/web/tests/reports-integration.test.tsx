@@ -8,9 +8,10 @@ import { LedgerProvider } from '../src/context/LedgerContext.js';
 import { SyncProvider } from '../src/context/SyncContext.js';
 import { GivingProvider } from '../src/context/GivingContext.js';
 import { ExpensesProvider } from '../src/context/ExpensesContext.js';
-import { ReportsProvider } from '../src/context/ReportsContext.js';
+import { ReportsProvider, useReports } from '../src/context/ReportsContext.js';
 import { ReportsView } from '../src/components/reports/ReportsView.js';
 import { DashboardOverview } from '../src/components/dashboard/DashboardOverview.js';
+import { createJournalEntry } from '@church/domain';
 
 import { ToastProvider } from '../src/context/ToastContext.js';
 
@@ -194,5 +195,62 @@ describe('Phase 6: Executive Dashboard Component', () => {
     const countingBtn = screen.getByRole('heading', { name: 'Counting Sheet' });
     fireEvent.click(countingBtn);
     expect(handleNavigate).toHaveBeenCalledWith('counting');
+  });
+
+  it('defaults ReportsContext to current calendar month so DashboardOverview surfaces current-month entries immediately on mount', () => {
+    const now = new Date();
+    const y = now.getUTCFullYear();
+    const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const lastDay = String(new Date(Date.UTC(y, now.getUTCMonth() + 1, 0)).getUTCDate()).padStart(2, '0');
+    const expectedStart = `${y}-${m}-01`;
+    const expectedEnd = `${y}-${m}-${lastDay}`;
+    const entryDate = `${y}-${m}-10`;
+
+    localStorage.setItem(
+      'church_live_entries',
+      JSON.stringify([
+        {
+          ...createJournalEntry({
+            id: 'je-curr-month-income',
+            branchId: '00000000-0000-0000-0000-000000000001',
+            documentNumber: 'CS-CURR-01',
+            entryDate,
+            narration: 'Current month test offering',
+            createdBy: 'Treasurer',
+            deviceId: 'DEV-01',
+            lines: [
+              { id: 'l1', accountId: 'acct-1010', fundId: 'fund-gen', originalCurrency: 'GHS', originalAmount: 123400n, exchangeRate: '1.0000', isDebit: true },
+              { id: 'l2', accountId: 'acct-4010', fundId: 'fund-gen', originalCurrency: 'GHS', originalAmount: 123400n, exchangeRate: '1.0000', isDebit: false },
+            ],
+          }),
+          totalDebitGhs: '123400n',
+          totalCreditGhs: '123400n',
+          lines: [
+            { id: 'l1', journalEntryId: 'je-curr-month-income', accountId: 'acct-1010', fundId: 'fund-gen', lineNumber: 1, originalCurrency: 'GHS', originalAmount: '123400n', exchangeRate: '1.0000', debitAmountGhs: '123400n', creditAmountGhs: '0n', roundingDifferencePesewas: '0n', description: 'Cash' },
+            { id: 'l2', journalEntryId: 'je-curr-month-income', accountId: 'acct-4010', fundId: 'fund-gen', lineNumber: 2, originalCurrency: 'GHS', originalAmount: '123400n', exchangeRate: '1.0000', debitAmountGhs: '0n', creditAmountGhs: '123400n', roundingDifferencePesewas: '0n', description: 'Tithes' },
+          ],
+        },
+      ])
+    );
+
+    let capturedStart = '';
+    let capturedEnd = '';
+    const Probe: React.FC = () => {
+      const r = useReports();
+      capturedStart = r.periodStart;
+      capturedEnd = r.periodEnd;
+      return <DashboardOverview onNavigate={() => {}} />;
+    };
+
+    render(
+      <TestAppProviders>
+        <Probe />
+      </TestAppProviders>
+    );
+
+    expect(capturedStart).toBe(expectedStart);
+    expect(capturedEnd).toBe(expectedEnd);
+    expect(screen.getAllByText(/1,234\.00/).length).toBeGreaterThanOrEqual(1);
+    localStorage.clear();
   });
 });

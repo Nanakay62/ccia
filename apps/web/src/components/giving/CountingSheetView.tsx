@@ -30,7 +30,8 @@ import {
 import { PrintableCountingSheetModal } from './PrintableCountingSheetModal.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { useModalEscape } from '../../utils/useModalEscape.js';
-import { loadFromStore, saveToStore } from '../../utils/database.js';
+import { loadFromStore, saveToStore, isDefaultTenant } from '../../utils/database.js';
+import { useAuth } from '../../context/AuthContext.js';
 import { useDemo } from '../../context/DemoContext.js';
 import { MoneyCell } from '../ui/MoneyCell.js';
 import { StatusDot } from '../ui/StatusDot.js';
@@ -62,11 +63,42 @@ export const DEFAULT_COUNTERS: CounterOption[] = [
   { id: 'user-0006-temp-guest', name: 'Kwame Mensah', isPermanent: false, role: 'Youth Leader (Temp)' },
 ];
 
+function loadTenantCounterRoster(
+  isDemoMode: boolean,
+  churchId: string,
+  fallbackUser?: { id: string; fullName: string; role: string }
+): CounterOption[] {
+  const fallback: CounterOption[] =
+    isDemoMode || isDefaultTenant(churchId)
+      ? DEFAULT_COUNTERS
+      : fallbackUser?.id && fallbackUser?.fullName
+        ? [
+            {
+              id: fallbackUser.id,
+              name: fallbackUser.fullName,
+              isPermanent: true,
+              role: fallbackUser.role,
+            },
+          ]
+        : [];
+  const loaded = loadFromStore<CounterOption[]>('church_counter_roster', isDemoMode, fallback, churchId);
+  return loaded.map((c) => {
+    if (c.id === 'user-0003-counter' && (c.name.includes('Grace Addo') || c.name.includes('(Counter 1)'))) {
+      return { ...c, name: 'Mabel Ankrah' };
+    }
+    if (c.id === 'user-0004-counter2' && (c.name.includes('Brother Emmanuel') || c.name.includes('(Counter 2)'))) {
+      return { ...c, name: 'Emmanuel Ofori' };
+    }
+    return c;
+  });
+}
+
 export const CountingSheetView: React.FC = () => {
+  const { currentUser } = useAuth();
   const { isDemoMode } = useDemo();
   const { countingSheets, submitCountingSheet } = useGiving();
   const { showToast } = useToast();
-  const { activeOfferingCategories, subscriptionAccess, assertWritable } = useTenant();
+  const { activeChurchId, activeOfferingCategories, subscriptionAccess, assertWritable } = useTenant();
 
   const [activeView, setActiveView] = useState<'ENTRY' | 'HISTORY'>('ENTRY');
   const [activeTab, setActiveTab] = useState<'GHS' | 'USD' | 'CHEQUES' | 'MOMO' | 'BANK_TRANSFER'>('GHS');
@@ -118,29 +150,58 @@ export const CountingSheetView: React.FC = () => {
   const [categoryPaymentMethods, setCategoryPaymentMethods] = useState<Record<string, DynamicPaymentMethod>>({});
 
   // Counters Management
-  const [countersRoster, setCountersRoster] = useState<CounterOption[]>(() => {
-    const loaded = loadFromStore<CounterOption[]>('church_counter_roster', false, DEFAULT_COUNTERS);
-    return loaded.map((c) => {
-      if (c.id === 'user-0003-counter' && (c.name.includes('Grace Addo') || c.name.includes('(Counter 1)'))) {
-        return { ...c, name: 'Mabel Ankrah' };
-      }
-      if (c.id === 'user-0004-counter2' && (c.name.includes('Brother Emmanuel') || c.name.includes('(Counter 2)'))) {
-        return { ...c, name: 'Emmanuel Ofori' };
-      }
-      return c;
-    });
+  const [countersRoster, setCountersRoster] = useState<CounterOption[]>(() =>
+    loadTenantCounterRoster(isDemoMode, activeChurchId, currentUser)
+  );
+
+  const [counter1Id, setCounter1Id] = useState(() => countersRoster[0]?.id ?? '');
+  const [counter1Name, setCounter1Name] = useState(() => countersRoster[0]?.name ?? '');
+  const [counter1Time] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  );
+
+  const [counter2Id, setCounter2Id] = useState(() => {
+    const firstId = countersRoster[0]?.id ?? '';
+    return countersRoster.find((c) => c.id !== firstId)?.id ?? '';
   });
-
-  const [counter1Id, setCounter1Id] = useState('user-0003-counter');
-  const [counter1Name, setCounter1Name] = useState('Mabel Ankrah');
-  const [counter1Time] = useState(() => '12:48');
-
-  const [counter2Id, setCounter2Id] = useState('user-0004-counter2');
-  const [counter2Name, setCounter2Name] = useState('Emmanuel Ofori');
-  const [counter2Time] = useState(() => '12:51');
+  const [counter2Name, setCounter2Name] = useState(() => {
+    const firstId = countersRoster[0]?.id ?? '';
+    return countersRoster.find((c) => c.id !== firstId)?.name ?? '';
+  });
+  const [counter2Time] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  );
 
   const [counter1Manual, setCounter1Manual] = useState(false);
   const [counter2Manual, setCounter2Manual] = useState(false);
+
+  useEffect(() => {
+    const nextRoster = loadTenantCounterRoster(isDemoMode, activeChurchId, currentUser);
+    setCountersRoster(nextRoster);
+
+    let resolvedC1Id = counter1Id;
+    if (!counter1Manual) {
+      const existing1 = nextRoster.find((c) => c.id === counter1Id);
+      if (existing1) {
+        setCounter1Name(existing1.name);
+      } else {
+        resolvedC1Id = nextRoster[0]?.id ?? '';
+        setCounter1Id(resolvedC1Id);
+        setCounter1Name(nextRoster[0]?.name ?? '');
+      }
+    }
+
+    if (!counter2Manual) {
+      const existing2 = nextRoster.find((c) => c.id === counter2Id);
+      if (existing2) {
+        setCounter2Name(existing2.name);
+      } else {
+        const next2 = nextRoster.find((c) => c.id !== resolvedC1Id) ?? null;
+        setCounter2Id(next2?.id ?? '');
+        setCounter2Name(next2?.name ?? '');
+      }
+    }
+  }, [activeChurchId, isDemoMode, currentUser.id, currentUser.fullName, currentUser.role]);
 
   // Dynamic Multi-Counter Support (Counter 3, 4, 5+ for large counting committees)
   interface ActiveSheetCounter {
@@ -246,7 +307,7 @@ export const CountingSheetView: React.FC = () => {
 
     const updated = [...countersRoster, newOption];
     setCountersRoster(updated);
-    saveToStore('church_counter_roster', isDemoMode, updated);
+    saveToStore('church_counter_roster', isDemoMode, updated, activeChurchId);
 
     if (addCounterTargetSlot === 'COUNTER1') {
       setCounter1Id(newOption.id);
@@ -271,7 +332,7 @@ export const CountingSheetView: React.FC = () => {
     }
     const updated = countersRoster.filter((c) => c.id !== id);
     setCountersRoster(updated);
-    saveToStore('church_counter_roster', isDemoMode, updated);
+    saveToStore('church_counter_roster', isDemoMode, updated, activeChurchId);
   };
 
   const handleToggleCounterPermanence = (id: string) => {
@@ -279,7 +340,7 @@ export const CountingSheetView: React.FC = () => {
       c.id === id ? { ...c, isPermanent: !c.isPermanent } : c
     );
     setCountersRoster(updated);
-    saveToStore('church_counter_roster', isDemoMode, updated);
+    saveToStore('church_counter_roster', isDemoMode, updated, activeChurchId);
   };
 
   const selectedCounter1 = countersRoster.find((c) => c.id === counter1Id);
@@ -813,7 +874,7 @@ export const CountingSheetView: React.FC = () => {
         /* 2. Two-Column Layout: Left = Entry Area, Right = Sticky Summary Panel */
         <div className="grid grid-cols-1 min-[1100px]:grid-cols-[1fr_360px] gap-8 items-start">
           {/* LEFT: Entry Area */}
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0">
             {/* 3. Underline Tabs */}
             <UnderlineTabs
               tabs={[
@@ -1515,7 +1576,7 @@ export const CountingSheetView: React.FC = () => {
                   <div className="flex justify-between items-center">
                     <div className="flex items-center gap-1.5">
                       <span className="text-slate-700 dark:text-slate-300 font-medium">
-                        Counter 1: {counter1Name} <span className="font-normal text-slate-500">(signed {counter1Time})</span>
+                        Counter 1: {counter1Name || 'Unassigned'} <span className="font-normal text-slate-500">(signed {counter1Time})</span>
                       </span>
                     </div>
                     <span
@@ -1552,6 +1613,7 @@ export const CountingSheetView: React.FC = () => {
                     ) : (
                       <div className="flex gap-1.5 items-center">
                         <select
+                          aria-label="Assign first counter"
                           value={counter1Id}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1565,6 +1627,11 @@ export const CountingSheetView: React.FC = () => {
                           }}
                           className="w-full px-2 py-1 text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900"
                         >
+                          {!counter1Id && (
+                            <option value="" disabled>
+                              Select counter...
+                            </option>
+                          )}
                           <optgroup label="Permanent Counters">
                             {countersRoster
                               .filter((c) => c.isPermanent)
@@ -1615,7 +1682,7 @@ export const CountingSheetView: React.FC = () => {
                   <div className="flex justify-between items-center">
                     <div className="flex items-center gap-1.5">
                       <span className="text-slate-700 dark:text-slate-300 font-medium">
-                        Counter 2: {counter2Name} <span className="font-normal text-slate-500">(signed {counter2Time})</span>
+                        Counter 2: {counter2Name || 'Unassigned'} <span className="font-normal text-slate-500">(signed {counter2Time})</span>
                       </span>
                     </div>
                     <span
@@ -1652,6 +1719,7 @@ export const CountingSheetView: React.FC = () => {
                     ) : (
                       <div className="flex gap-1.5 items-center">
                         <select
+                          aria-label="Assign second counter"
                           value={counter2Id}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1665,6 +1733,11 @@ export const CountingSheetView: React.FC = () => {
                           }}
                           className="w-full px-2 py-1 text-xs border border-slate-200 dark:border-slate-700 rounded-[4px] bg-white dark:bg-slate-900"
                         >
+                          {!counter2Id && (
+                            <option value="" disabled>
+                              Select counter...
+                            </option>
+                          )}
                           <optgroup label="Permanent Counters">
                             {countersRoster
                               .filter((c) => c.isPermanent)
